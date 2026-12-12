@@ -1099,6 +1099,9 @@ public:
   //更新机器人Static和Dynamic状态
   void updateRobotStaticStatus(const robomaster::RobotStaticStatus &data);
   void updateRobotDynamicStatus(const robomaster::RobotDynamicStatus &data);
+  void updateRobotPerformance(const robomaster::RobotPerformanceSelectionSync &data);
+  void updateRobotRespawn(const robomaster::RobotRespawnStatus &data);
+  void receiveMapClick(const robomaster::MapClickInfo &data);
 
   //更新机器人位置朝向
   void updateRobotPosition(const robomaster::RobotPosition &data);
@@ -1528,6 +1531,9 @@ private:
   QVariantList m_dashboardRedDarts;
   QVariantList m_dashboardBlueDarts;
   QVariantMap m_dashboardInjuryBaseline;
+  robomaster::RobotInjuryStat m_seatInjury;
+  robomaster::RobotModuleStatus m_seatModules;
+  int m_sentryControl = -1;
   QVariantList m_dashboardInjuryChanges;
   QVariantMap m_dashboardRespawn;
   QVariantMap m_dashboardSentry;

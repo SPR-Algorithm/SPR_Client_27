@@ -73,6 +73,7 @@ constexpr quint16 VIDEO_UDP_PORT = 3334;
 
 /// 视频包头长度（FrameID + SliceID + TotalBytes）
 constexpr int VIDEO_HEADER_SIZE = 8;
+constexpr int VIDEO_MAX_DATAGRAM_SIZE = 1400;
 
 // --- 数据结构定义 ---
 
@@ -86,7 +87,7 @@ constexpr int VIDEO_HEADER_SIZE = 8;
  *          分片重组示例：
  *          Frame[100] = Chunk[0] + Chunk[1] + Chunk[2] + ... + Chunk[N]
  *
- *          重组条件：receivedBytes >= totalBytes
+ *          重组条件：receivedBytes == totalBytes，且分片序号连续
  */
 struct VideoFrame {
   quint16 frameId = 0;              ///< 帧 ID，用于标识和排序

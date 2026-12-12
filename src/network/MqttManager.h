@@ -79,6 +79,7 @@ public:
    * @return bool 连接状态
    */
   bool isConnected() const;
+  QString clientId() const { return m_clientId; }
 
   /**
    * @brief 订阅主题

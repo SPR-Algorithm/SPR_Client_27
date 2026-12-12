@@ -414,6 +414,45 @@ quint16 NetworkManager::listeningPort() const {
 
 // --- 数据发送函数 ---
 
+bool NetworkManager::armSeatConnected() const {
+#ifdef RM_HAS_MQTT
+  if (!m_gameData || !isMqttConnected())
+    return false;
+  const auto profile = m_gameData->matchProfile();
+  const auto seat = m_gameData->currentRobotId();
+  return (profile == MatchProfile::Rmuc2027 || profile == MatchProfile::Rmul3v3) &&
+         (seat == 1 || seat == 101) && m_mqttManager->clientId() == QString::number(seat);
+#else
+  return false;
+#endif
+}
+
+bool NetworkManager::sendArmCommand(const ControllerProtocol::ArmCommand &command) {
+#ifdef RM_HAS_MQTT
+  if (!armSeatConnected() || command.robotId != m_gameData->currentRobotId() ||
+      (command.enabled && m_gameData->is_paused()))
+    return false;
+  if (m_armPublishClock.isValid() && m_armPublishClock.elapsed() < 14)
+    return false;
+
+  const QByteArray frame = ControllerProtocol::encodeCommand(command);
+  if (frame.isEmpty() || frame.size() > ControllerProtocol::maxCustomControlBytes)
+    return false;
+  robomaster::CustomControl message;
+  message.set_data(frame.constData(), size_t(frame.size()));
+  const QByteArray payload = serializeMessage(message);
+  if (payload.isEmpty())
+    return false;
+
+  // Setpoints are replaced by fresher samples. Do not retain or retry old positions.
+  m_armPublishClock.start();
+  return m_mqttManager->publish(QStringLiteral("CustomControl"), payload, 0, 0);
+#else
+  Q_UNUSED(command);
+  return false;
+#endif
+}
+
 /**
  * @brief 发送原始字节数据
  * @details 直接将 QByteArray 数据发送到指定的目标地址和端口。
@@ -1206,7 +1245,9 @@ void NetworkManager::startMqtt(const QString &brokerUri,
             MqttLogger::instance()->startSession();
           } else {
             MqttLogger::instance()->stopSession();
+            m_hasMqttGameStatus = false;
           }
+          emit mqttConnectionChanged(connected);
         });
     connect(m_mqttManager, &MqttManager::errorOccurred, this,
             &NetworkManager::errorOccurred);
@@ -1255,7 +1296,6 @@ void NetworkManager::subscribeToTopics() {
       "TechCoreMotionStateSync", // 科技核心运动状态同步
       "RobotPerformanceSelectionSync", // 性能体系状态同步
       "DeployModeStatusSync",   // 英雄部署模式状态同步
-      "Event",                  // 事件通知
       "CustomRobotData",         // 自定义机器人数据
       "RuneStatusSync",         // 能量机关状态同步
       "SentryStatusSync",       // 哨兵姿态与弱化状态
@@ -1267,6 +1307,8 @@ void NetworkManager::subscribeToTopics() {
   if (m_gameData && m_gameData->uses2027Protocol()) {
     topics.removeAll(QStringLiteral("DeployModeStatusSync"));
     topics.removeAll(QStringLiteral("AirSupportStatusSync"));
+    topics.removeAll(QStringLiteral("CustomRobotData"));
+    topics.append(QStringLiteral("MapClickInfo"));
   }
 
   for (const QString &topic : topics) {
@@ -1294,15 +1336,14 @@ void NetworkManager::processMqttMessage(const QString &topic,
   if (topic == "GameStatus") {
     robomaster::GameStatus msg;
     if (msg.ParseFromArray(payload.data(), payload.size())) {
-      const auto stage =
-          static_cast<robomaster::GameStage>(msg.current_stage());
-      const quint16 timeRemaining = static_cast<quint16>(msg.stage_countdown_sec());
-      const bool isPaused = msg.is_paused();
-
+      if (m_gameData->uses2027Protocol() &&
+          (msg.current_stage() > 5 || (!msg.has_current_stage() && !m_hasMqttGameStatus)))
+        return;
+      m_gameData->updateGameStatus(msg);
       m_hasMqttGameStatus = true;
-      m_lastMqttStage = stage;
-      m_lastMqttTimeRemaining = timeRemaining;
-      m_lastMqttPaused = isPaused;
+      m_lastMqttStage = static_cast<robomaster::GameStage>(m_gameData->getCurrentStage());
+      m_lastMqttTimeRemaining = m_gameData->getGameTime();
+      m_lastMqttPaused = m_gameData->is_paused();
 
       dumpMqttEvent(
           QStringLiteral("parsed"), topic, payload, m_gameData,
@@ -1317,7 +1358,6 @@ void NetworkManager::processMqttMessage(const QString &topic,
                       {QStringLiteral("stage_elapsed_sec"),
                        static_cast<int>(msg.stage_elapsed_sec())},
                       {QStringLiteral("is_paused"), msg.is_paused()}});
-      m_gameData->updateGameStatus(msg);
     }
   } else if (topic == "GlobalUnitStatus") {
       robomaster::GlobalUnitStatus msg;
@@ -1400,22 +1440,7 @@ void NetworkManager::processMqttMessage(const QString &topic,
                        static_cast<int>(msg.tech_level())},
                       {QStringLiteral("encryption_level"),
                        static_cast<int>(msg.encryption_level())}});
-            robomaster::GameInfo gameInfo;
-      const bool isBluePerspective = m_gameData->getMyRobotId() >= 100;
-      gameInfo.set_stage(m_lastMqttStage);
-      gameInfo.set_time_remaining(m_lastMqttTimeRemaining);
-      gameInfo.set_is_paused(m_lastMqttPaused);
-      gameInfo.set_current_round(static_cast<uint32_t>(m_gameData->currentRound()));
-      gameInfo.set_red_score(static_cast<uint32_t>(m_gameData->redScore()));
-      gameInfo.set_blue_score(static_cast<uint32_t>(m_gameData->blueScore()));
-      gameInfo.set_red_economy(static_cast<uint32_t>(m_gameData->redEconomy()));
-      gameInfo.set_blue_economy(static_cast<uint32_t>(m_gameData->blueEconomy()));
-      if (isBluePerspective) {
-        gameInfo.set_blue_economy(msg.remaining_economy());
-      } else {
-        gameInfo.set_red_economy(msg.remaining_economy());
-      }
-      m_gameData->updateGameState(gameInfo);
+      // Logistics has no clock. Replaying the last GameStatus here rewinds a running match.
       m_gameData->updateGlobalLogisticsStatus(msg);
     }
   } else if (topic == "GlobalSpecialMechanism") {
@@ -1666,13 +1691,29 @@ void NetworkManager::processMqttMessage(const QString &topic,
                             .toUtf8());
       m_gameData->updateTechCoreMotionStateSync(msg);
     }
+  } else if (topic == "MapClickInfo" && m_gameData->uses2027Protocol()) {
+    robomaster::MapClickInfo msg;
+    if (msg.ParseFromArray(payload.constData(), payload.size()))
+      m_gameData->receiveMapClick(msg);
+  } else if (topic == "RobotPerformanceSelectionSync" && m_gameData->uses2027Protocol()) {
+    robomaster::RobotPerformanceSelectionSync msg;
+    if (msg.ParseFromArray(payload.constData(), payload.size()))
+      m_gameData->updateRobotPerformance(msg);
+  } else if (topic == "SentryCtrlResult" && m_gameData->uses2027Protocol()) {
+    robomaster::SentryCtrlResult msg;
+    if (msg.ParseFromArray(payload.constData(), payload.size()) &&
+        msg.has_command_id() && msg.has_result_code()) {
+      const QString result = msg.result_code() == 0 ? QStringLiteral("成功")
+          : QStringLiteral("失败（%1）").arg(msg.result_code());
+      m_gameData->addSystemMessage(QStringLiteral("哨兵指令 %1 执行%2").arg(msg.command_id()).arg(result));
+    }
   } else if (topic == "CustomByteBlock") {
-    // 简化处理：不做视频/非视频检测，始终将 payload 作为视频片段转发给解码链。
-    // 如果 payload 为 Protobuf 封装（CustomByteBlock），则使用其中的 data 字段；否则直接使用原始 payload。
     robomaster::CustomByteBlock msg;
     QByteArray data;
 
     if (msg.ParseFromArray(payload.data(), payload.size())) {
+      if (m_gameData->uses2027Protocol() && (msg.data().empty() || msg.data().size() > 300))
+        return;
       data = QByteArray(msg.data().data(), static_cast<int>(msg.data().size()));
       if (detailedVideoTrace) {
         dumpMqttEvent(
@@ -1703,6 +1744,12 @@ void NetworkManager::processMqttMessage(const QString &topic,
     }
 
     if (!data.isEmpty()) {
+      if (m_gameData->uses2027Protocol() && ControllerProtocol::hasPrefix(data)) {
+        if (const auto feedback = ControllerProtocol::decodeFeedback(data);
+            feedback && armSeatConnected() && feedback->robotId == m_gameData->currentRobotId())
+          emit armFeedbackReceived(*feedback);
+        return;
+      }
       if (detailedVideoTrace) {
         const QByteArray prefix = data.left(8).toHex();
         qDebug() << "[custombyte] NetworkManager: forwarding payload bytes="
@@ -1717,7 +1764,7 @@ void NetworkManager::processMqttMessage(const QString &topic,
 
       // 同时尝试解析为 0x0301 机器人自定义状态数据 (28字节, 非H264视频)
       // H264视频帧为300+字节，不会进入此分支
-      if (data.size() >= static_cast<int>(sizeof(RobotCustomStatus)) &&
+      if (!m_gameData->uses2027Protocol() && data.size() >= static_cast<int>(sizeof(RobotCustomStatus)) &&
           data.size() <= 100) {
         parseCustomByteBlock(data);
       }
@@ -1805,7 +1852,7 @@ void NetworkManager::processMqttMessage(const QString &topic,
   // 其他 Topic 可以后续添加处理逻辑
 
   // 处理 RobotRespawnStatus（单一 topic）
-  if (topic.startsWith("RobotRespawnStatus")) {
+  if (topic == "RobotRespawnStatus") {
     qDebug() << "NetworkManager: RobotRespawnStatus payload size" << payload.size() << "topic" << topic;
 
     robomaster::RobotRespawnStatus respMsg;
@@ -1822,7 +1869,10 @@ void NetworkManager::processMqttMessage(const QString &topic,
                        static_cast<int>(respMsg.current_respawn_progress())},
                       {QStringLiteral("total_respawn_progress"),
                        static_cast<int>(respMsg.total_respawn_progress())}});
-      qDebug() << "NetworkManager: RobotRespawnStatus parsed as protobuf";
+      if (m_gameData->uses2027Protocol()) {
+        m_gameData->updateRobotRespawn(respMsg);
+        return;
+      }
       QVariantMap map;
       // 始终传递 is_pending_respawn（用于显示/隐藏复活读条）
       map["is_pending_respawn"] = respMsg.is_pending_respawn();

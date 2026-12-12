@@ -65,6 +65,14 @@ cmake --build build/linux --parallel 4
 
 到这里已经完成客户端启动。需要看动态数据时，再继续第 4 步。
 
+超抗或 3V3 登录红方 R1、蓝方 B1 会直接进入重装操作台，按 `Ctrl+T` 返回指挥屏。手边控制器的串口接入、本机联调和初稿报文见[自定义控制器联调](custom-controller.md)，固件同学从[控制器固件对接单](controller-firmware.md)开始。
+
+### 启动动画
+
+- 把 [dsh-robomaster-boot 的原版视频](https://github.com/6ch3oh/dsh-robomaster-boot/blob/a9ebeaee433bddc9863095fa1fb643109b93dcaf/assets/boot.mp4) 下载为 `boot.mp4`。双击 `start-windows.bat` 时，脚本会找**项目根目录**下的 `resources/videos/boot.mp4`。直接运行可执行文件时，把视频放到**可执行文件旁**的 `resources/videos/`。
+- 片头静音，按任意键跳过。跳过用的按键不会同时触发客户端快捷键。视频最后一帧在同一窗口淡出，红蓝底色合拢，地图上下开板，随后显示战况和阵容。顶部先滑入基地血条，再滑入前哨血条。
+- 缺少视频时直接进客户端。需要手动关闭开场视频时，可在启动环境中设 `RM_SKIP_BOOT=1`。
+
 ## 4. 在本地接入模拟比赛
 
 建议首次在同一台 Ubuntu 主机运行客户端与模拟器，回环地址可直接复用。Windows 可使用 Git Bash，确保 Python 与 Mosquitto 可在该终端调用，按[模拟器说明](../../sim/README.md)准备环境。模拟器沿用 2026 协议基线，请在客户端设置里切换到 **2026 联调**。

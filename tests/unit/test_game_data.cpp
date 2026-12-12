@@ -90,6 +90,130 @@ private slots:
     QCOMPARE(robot->currentHeat, 50);
   }
 
+  void test2027PartialTelemetry() {
+    GameData game;
+    game.setMatchProfile(RM::MatchProfile::Rmuc2027);
+    game.setCurrentRobotId(3);
+    robomaster::RobotStaticStatus fixed;
+    fixed.set_robot_id(3);
+    fixed.set_max_health(250);
+    fixed.set_connection_state(1);
+    fixed.set_alive_state(1);
+    game.updateRobotStaticStatus(fixed);
+    fixed.Clear();
+    fixed.set_robot_id(3);
+    fixed.set_level(2);
+    game.updateRobotStaticStatus(fixed);
+    const auto *robot = game.getCurrentRobot();
+    QVERIFY(robot && robot->tabStaticConnected);
+    QCOMPARE(robot->maxHP, 250);
+    robomaster::RobotDynamicStatus dynamic;
+    dynamic.set_current_health(174);
+    dynamic.set_current_buffer_energy(40);
+    game.updateRobotDynamicStatus(dynamic);
+    dynamic.Clear();
+    dynamic.set_current_heat(12.5f);
+    game.updateRobotDynamicStatus(dynamic);
+    QCOMPARE(robot->currentHP, 174);
+    QCOMPARE(robot->bufferEnergy, 40);
+    QCOMPARE(robot->status, RobotStatus::NORMAL);
+    dynamic.set_current_heat(qQNaN());
+    dynamic.set_current_health(0);
+    game.updateRobotDynamicStatus(dynamic);
+    QCOMPARE(robot->currentHP, 174);
+    dynamic.clear_current_heat();
+    game.updateRobotDynamicStatus(dynamic);
+    QCOMPARE(robot->currentHP, 0);
+    QCOMPARE(robot->status, RobotStatus::DESTROYED);
+
+    robomaster::RobotInjuryStat injury;
+    injury.set_collision_damage(5);
+    injury.set_module_offline_damage(2);
+    game.updateRobotInjury(injury);
+    injury.Clear();
+    injury.set_offline_damage(3);
+    game.updateRobotInjury(injury);
+    QCOMPARE(game.damageCollision(), 5);
+    QCOMPARE(game.damageOffline(), 5);
+    robomaster::RobotModuleStatus modules;
+    modules.set_rfid(1);
+    game.updateRobotModuleStatus(modules);
+    const auto initial = game.getSystemMessages().size();
+    modules.Clear();
+    modules.set_video_transmission(1);
+    game.updateRobotModuleStatus(modules);
+    QCOMPARE(game.getSystemMessages().size(), initial);
+    modules.set_rfid(0);
+    game.updateRobotModuleStatus(modules);
+    QCOMPARE(game.getSystemMessages().size(), initial + 1);
+    game.setCurrentRobotId(103);
+    injury.set_offline_damage(1);
+    game.updateRobotInjury(injury);
+    QCOMPARE(game.damageOffline(), 1);
+    QCOMPARE(game.damageCollision(), 0);
+  }
+
+#ifdef RM_HAS_MQTT
+  void test2027InboundTopics() {
+    GameData game;
+    game.setMatchProfile(RM::MatchProfile::Rmuc2027);
+    game.setCurrentRobotId(103);
+    RM::NetworkManager network(&game);
+    auto receive = [&](const QString &topic, const QByteArray &bytes) {
+      QVERIFY(QMetaObject::invokeMethod(&network, "processMqttMessage", Qt::DirectConnection,
+                                         Q_ARG(QString, topic), Q_ARG(QByteArray, bytes)));
+    };
+    receive("GameStatus", QByteArray::fromHex("080218022001280430644001"));
+    QCOMPARE(game.getCurrentStage(), GameStage::BATTLE);
+    receive("GameStatus", QByteArray::fromHex("305a"));
+    QCOMPARE(game.getGameTime(), 90);
+    QCOMPARE(game.currentRound(), 2);
+    QCOMPARE(game.redScore(), 2);
+    QCOMPARE(game.blueScore(), 1);
+    QVERIFY(game.is_paused());
+    receive("GameStatus", QByteArray::fromHex("28063000"));
+    QCOMPARE(game.getGameTime(), 90);
+    receive("GameStatus", QByteArray::fromHex("4000"));
+    QVERIFY(!game.is_paused());
+    receive("GlobalLogisticsStatus", QByteArray::fromHex("082a1801"));
+    receive("GlobalLogisticsStatus", QByteArray::fromHex("1802"));
+    QCOMPARE(game.getGameTime(), 90);
+    QCOMPARE(game.blueRemainingEconomy(), 42u);
+    QCOMPARE(game.redRemainingEconomy(), 0u);
+    receive("GlobalLogisticsStatus", QByteArray::fromHex("0800"));
+    QCOMPARE(game.blueRemainingEconomy(), 0u);
+    QCOMPARE(game.blueTechLevel(), 2u);
+    receive("RobotRespawnStatus", QByteArray::fromHex("08011032181a2805"));
+    receive("RobotRespawnStatus", QByteArray::fromHex("1800"));
+    const auto state = game.getLastRespawnStatus();
+    QVERIFY(state.value("is_pending_respawn").toBool());
+    QCOMPARE(state.value("current_respawn_progress").toUInt(), 0u);
+    QCOMPARE(state.value("total_respawn_progress").toUInt(), 50u);
+    QCOMPARE(state.value("gold_cost_for_respawn").toUInt(), 5u);
+    receive("RobotRespawnStatus", QByteArray::fromHex("0800"));
+    QVERIFY(!game.getLastRespawnStatus().value("is_pending_respawn").toBool());
+    receive("RobotPerformanceSelectionSync", QByteArray::fromHex("10021800"));
+    QCOMPARE(game.getCurrentRobot()->chassisPerformanceSelection, 2);
+    QCOMPARE(game.dashboardData().value("sentryControl").toInt(), 0);
+    QSignalSpy messages(&game, &GameData::systemMessageReceived);
+    receive("MapClickInfo", QByteArray::fromHex("0802180330013d0000803f4500000040"));
+    QCOMPARE(messages.count(), 1);
+    receive("MapClickInfo", QByteArray::fromHex("0802180330013d0000c07f4500000040"));
+    receive("MapClickInfo", QByteArray::fromHex("0802180330013d0000"));
+    receive("SentryCtrlResult", QByteArray::fromHex("0801"));
+    QCOMPARE(messages.count(), 1);
+    receive("SentryCtrlResult", QByteArray::fromHex("08011000"));
+    QCOMPARE(messages.count(), 2);
+    QSignalSpy custom(&network, &RM::NetworkManager::customVideoPayloadReceived);
+    receive("CustomByteBlock", QByteArray::fromHex("0aac02") + QByteArray(300, 'a'));
+    receive("CustomByteBlock", QByteArray::fromHex("0aad02") + QByteArray(301, 'b'));
+    QCOMPARE(custom.count(), 1);
+    QCOMPARE(custom.first().first().toByteArray().size(), 300);
+    receive("GameStatus", QByteArray::fromHex("08032804"));
+    QVERIFY(!game.dashboardData().contains("sentryControl"));
+  }
+#endif
+
   void test2027UnitStatus_data() {
     QTest::addColumn<bool>("blue");
     QTest::newRow("red") << false;

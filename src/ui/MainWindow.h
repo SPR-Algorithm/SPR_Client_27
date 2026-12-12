@@ -65,6 +65,7 @@ class InfoPanel;
 class OperationsPanel;
 class HelpOverlayWidget;
 class DebugLogWidget;
+class ControllerLink;
 class AROverlayManager;
 class AROverlayWidget;
 class HeroVideoWidget;
@@ -93,6 +94,7 @@ public:
   explicit MainWindow(QWidget *parent = nullptr);
 
   Q_INVOKABLE void toggleSettingsPanel();
+  void showAfterStartup();
 
   /**
    * @brief 析构函数
@@ -160,6 +162,7 @@ private slots:
    */
   void onMatchProfileRequested(int index);
   void onSettingsLoginRequested(const QString &robotType);
+  void closeSettingsPanel();
   void onSettingsLogoutRequested();
   void onCommonCommandRequested(int commandType, int param);
 
@@ -352,6 +355,7 @@ private:
 
   void toggleLargeMiniMap();
   void applyTacticalMode(bool enabled);
+  void syncHeavyPilot(bool enter = false);
   bool setCommandSummaryVisible(bool visible);
   void setTacticalLargeMapMode(bool enabled);
   void setTacticalLayoutMode(const QString &mode);
@@ -443,6 +447,9 @@ private:
 
   // --- 底部面板 ---
   QQuickWidget *m_leftBottomPanel = nullptr; // 左下角面板 (QML)
+  QQuickWidget *m_heavyDeck = nullptr;
+  QQuickWidget *m_heavyEntry = nullptr;
+  QLabel *m_pilotHint = nullptr;
 
   // --- 浮动信息 ---
   QLabel *m_fpsLabel = nullptr;     // FPS帧率标签
@@ -534,6 +541,7 @@ private:
   QTimer *m_mqttReconnectTimer = nullptr;     // MQTT 首次连接失败后的后台重试定时器
   GameData *m_gameData = nullptr;             // 比赛数据模型单例
   NetworkManager *m_networkManager = nullptr; // 网络通信管理器
+  ControllerLink *m_controllerLink = nullptr;
   RM::TacticalAnalyzer *m_tacticalAnalyzer = nullptr; // 战术分析引擎
   MqttClient *m_mqttClient = nullptr;          // MQTT 客户端（可选，取决于是否找到 Qt6::Mqtt）
   QMediaPlayer *m_bgmPlayer = nullptr;        // 背景音乐播放器

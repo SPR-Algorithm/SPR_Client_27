@@ -304,6 +304,8 @@ set(SOURCES
     src/simulator/ProtocolSimulator.cpp
     src/network/Protocol.cpp
     src/network/NetworkManager.cpp
+    src/network/ControllerLink.cpp
+    src/network/ControllerProtocol.cpp
     src/network/VideoReceiver.cpp
     src/network/VideoDatagramLogger.cpp
     src/network/VideoReceiver.h
@@ -363,6 +365,8 @@ set(HEADERS
     src/simulator/ProtocolSimulator.h
     src/network/Protocol.h
     src/network/NetworkManager.h
+    src/network/ControllerLink.h
+    src/network/ControllerProtocol.h
     src/network/CRC.h
     src/network/MqttManager.h
     src/network/MqttLogger.h
@@ -556,6 +560,7 @@ else()
 endif()
 
 # 链接静态库
+target_sources(RoboMasterClient2025 PRIVATE src/ui/StartupVideo.cpp)
 target_link_libraries(RoboMasterClient2025 PRIVATE RoboMasterClientLib)
 
 # 设置目标属性

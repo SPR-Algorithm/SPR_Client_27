@@ -379,7 +379,7 @@ void VideoReceiver::processPacket(const QByteArray &packet,
   // 步骤 1: 最小长度校验
   // -------------------------------------------------------------------------
   // 官方协议：8 字节头部 + 至少 1 字节数据
-  if (packet.size() < VIDEO_HEADER_SIZE + 1) {
+  if (packet.size() <= VIDEO_HEADER_SIZE || packet.size() > VIDEO_MAX_DATAGRAM_SIZE) {
     return;
   }
 
@@ -397,6 +397,9 @@ void VideoReceiver::processPacket(const QByteArray &packet,
 
   // 当前帧总字节数：4 byte，大端序
   quint32 totalBytes = qFromBigEndian<quint32>(data + 4);
+  constexpr quint32 maxFrameBytes = (1u << 16) * (VIDEO_MAX_DATAGRAM_SIZE - VIDEO_HEADER_SIZE);
+  if (totalBytes < quint32(packet.size() - VIDEO_HEADER_SIZE) || totalBytes > maxFrameBytes)
+    return;
 
   // -------------------------------------------------------------------------
   // 步骤 3: 提取 HEVC 数据（去掉 8 字节头部）
@@ -446,7 +449,15 @@ void VideoReceiver::processPacket(const QByteArray &packet,
 
     // 检查是否接收完成。这里只做组帧和入队，真正解码放到本轮 UDP 批量读取之后，
     // 避免解码耗时阻塞后续 UDP datagram 读取。
-    if (frame.receivedBytes >= frame.totalBytes) {
+    if (frame.receivedBytes > frame.totalBytes) {
+      m_pendingFrames.remove(frameId);
+      return;
+    }
+    if (frame.receivedBytes == frame.totalBytes) {
+      if (frame.chunks.lastKey() - frame.chunks.firstKey() + 1 != frame.chunks.size()) {
+        m_pendingFrames.remove(frameId);
+        return;
+      }
       if (verboseVideoLogEnabled()) {
         qDebug() << "VideoReceiver: 帧" << frameId << "接收完成，开始组装";
       }
@@ -488,6 +499,7 @@ AssembledVideoFrame VideoReceiver::assembleFrame(quint16 frameId) {
   }
 
   QByteArray completeData;
+  completeData.reserve(frame.totalBytes);
 
   // 按 SliceID 顺序拼接所有分片
   // QMap 自动按 Key 排序
@@ -499,7 +511,7 @@ AssembledVideoFrame VideoReceiver::assembleFrame(quint16 frameId) {
   if (completeData.size() != (int)frame.totalBytes) {
     qWarning() << "VideoReceiver: 帧" << frameId << "组装长度不匹配: 预期"
                << frame.totalBytes << "实际" << completeData.size();
-    // 依然发送，可能只是丢失了部分数据
+    return {};
   }
 
   // 更新统计

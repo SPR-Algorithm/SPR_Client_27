@@ -1,0 +1,156 @@
+// SPDX-License-Identifier: MIT
+#include "StartupVideo.h"
+#include "MainWindow.h"
+
+#include <QApplication>
+#include <QFileInfo>
+#include <QKeyEvent>
+#include <QMediaPlayer>
+#include <QPainter>
+#include <QTimer>
+#include <QVariantAnimation>
+#include <QVideoSink>
+
+namespace RM {
+
+StartupVideo::StartupVideo(MainWindow &window)
+    : QWidget(&window), m_window(window) {
+  setObjectName(QStringLiteral("startupVideo"));
+  hide();
+}
+
+void StartupVideo::play() {
+  if (qEnvironmentVariableIntValue("RM_SKIP_BOOT") != 0) {
+    m_window.showAfterStartup();
+    return;
+  }
+  const QString videoPath = qEnvironmentVariable(
+      "RM_BOOT_VIDEO",
+      QCoreApplication::applicationDirPath() + QStringLiteral("/resources/videos/boot.mp4"));
+  const QFileInfo videoFile(videoPath);
+  if (!videoFile.isFile() || !videoFile.isReadable()) {
+    m_window.showAfterStartup();
+    return;
+  }
+
+  // Keep the dashboard rendered underneath, in the same native window.
+  m_player = new QMediaPlayer(this);
+  auto *sink = new QVideoSink(m_player);
+  m_player->setVideoSink(sink);
+  connect(sink, &QVideoSink::videoFrameChanged, this, [this](const QVideoFrame &frame) {
+    if (m_playingIntro && frame.isValid()) {
+      m_frame = frame;
+      update();
+    }
+  });
+
+  connect(m_player, &QMediaPlayer::mediaStatusChanged, this,
+          [this](QMediaPlayer::MediaStatus status) {
+    if (status == QMediaPlayer::EndOfMedia)
+      finish("completed");
+    else if (status == QMediaPlayer::InvalidMedia)
+      finish("invalid media");
+  });
+  connect(m_player, &QMediaPlayer::errorOccurred, this,
+          [this](QMediaPlayer::Error, const QString &) { finish("playback error"); });
+
+  m_playingIntro = true;
+  // Avoid repainting the entire dashboard for every video frame.
+  setAttribute(Qt::WA_OpaquePaintEvent);
+  qApp->installEventFilter(this);
+  setGeometry(m_window.rect());
+  show();
+  m_window.showFullScreen();
+  raise();
+  m_window.activateWindow();
+  qInfo() << "Startup video: playing" << videoFile.fileName();
+  QTimer::singleShot(30'000, this, [this] { finish("playback timeout"); });
+  m_player->setSource(QUrl::fromLocalFile(videoFile.absoluteFilePath()));
+  if (m_playingIntro)
+    m_player->play();
+}
+
+void StartupVideo::paintEvent(QPaintEvent *) {
+  QPainter painter(this);
+  painter.setOpacity(m_opacity);
+  if (!m_frame.isValid()) {
+    painter.fillRect(rect(), QColor("#101820"));
+    return;
+  }
+  QVideoFrame::PaintOptions options;
+  options.backgroundColor = Qt::black;
+  m_frame.paint(&painter, rect(), options);
+  if (m_playingIntro) {
+    painter.setPen(QColor("#f2dfc9"));
+    const QRect hint = rect().adjusted(0, 0, 0, -20);
+    painter.drawText(hint, Qt::AlignHCenter | Qt::AlignBottom, tr("按任意键跳过"));
+  }
+}
+
+bool StartupVideo::eventFilter(QObject *watched, QEvent *event) {
+  if (watched == &m_window && event->type() == QEvent::Resize && !isHidden()) {
+    setGeometry(m_window.rect());
+    raise();
+  }
+  if (m_playingIntro && event->type() == QEvent::ShortcutOverride) {
+    event->accept();
+    return true;
+  }
+  if (m_playingIntro && (event->type() == QEvent::MouseButtonPress ||
+                         event->type() == QEvent::MouseButtonDblClick ||
+                         event->type() == QEvent::MouseButtonRelease ||
+                         event->type() == QEvent::Wheel))
+    return true;
+  if (event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease) {
+    const auto *key = static_cast<QKeyEvent *>(event);
+    if (m_playingIntro) {
+      if (event->type() == QEvent::KeyPress && !key->isAutoRepeat()) {
+        m_skippedKey = key->key();
+        finish("skipped");
+      }
+      return true;
+    }
+    if (m_skippedKey >= 0 && key->key() == m_skippedKey) {
+      if (key->isAutoRepeat())
+        return true;
+      m_skippedKey = -1;
+      if (isHidden())
+        qApp->removeEventFilter(this);
+      return event->type() == QEvent::KeyRelease;
+    }
+  }
+  return QWidget::eventFilter(watched, event);
+}
+
+void StartupVideo::finish(const char *reason) {
+  if (!m_playingIntro)
+    return;
+  m_playingIntro = false;
+  qInfo() << "Startup video:" << reason;
+  // The sink can deliver an empty frame at EOF. Hold the last real picture
+  // until the two halves of the dashboard have started to meet.
+  if (m_player->isPlaying())
+    m_player->pause();
+  setAttribute(Qt::WA_OpaquePaintEvent, false);
+  m_window.showAfterStartup();
+  auto *fade = new QVariantAnimation(this);
+  fade->setDuration(m_frame.isValid() ? (m_skippedKey < 0 ? 340 : 165) : 0);
+  fade->setStartValue(1.0);
+  fade->setEndValue(0.0);
+  fade->setEasingCurve(QEasingCurve::InOutSine);
+  connect(fade, &QVariantAnimation::valueChanged, this, [this](const QVariant &value) {
+    m_opacity = value.toReal();
+    update();
+  });
+  connect(fade, &QVariantAnimation::finished, this, [this] {
+    hide();
+    if (m_skippedKey < 0)
+      qApp->removeEventFilter(this);
+    m_frame = QVideoFrame();
+    m_player->deleteLater();
+    m_player = nullptr;
+  });
+  fade->start(QAbstractAnimation::DeleteWhenStopped);
+}
+
+} // namespace RM

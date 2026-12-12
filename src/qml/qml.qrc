@@ -13,6 +13,11 @@
         <file>RobotStatsRow.qml</file>
         <file>RobotStatsTable.qml</file>
         <file>SettingsPanel.qml</file>
+        <file>ControllerSetup.qml</file>
+        <file>TerminalSection.qml</file>
+        <file>TerminalStatus.qml</file>
+        <file>TerminalButton.qml</file>
+        <file>TerminalSelect.qml</file>
         <file>ActionButton.qml</file>
         <file>TabStatsPanel.qml</file>
         <file>TopInfoBar.qml</file>
@@ -53,6 +58,8 @@
         <file>Tactical/DashboardEffectBadge.qml</file>
         <file>Tactical/DashboardSummaryTable.qml</file>
         <file>Tactical/PilotMatchHud.qml</file>
+        <file>Tactical/HeavyPilotEntry.qml</file>
+        <file>Tactical/HeavyPilotDeck.qml</file>
         <file>Tactical/PilotRobotCard.qml</file>
         <file>Tactical/TacticalLargeMapOverlay.qml</file>
         <file>Tactical/TacticalMock.qml</file>

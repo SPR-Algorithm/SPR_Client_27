@@ -10,6 +10,7 @@ Rectangle {
     objectName: "pilotVehicleCard"
 
     required property var game
+    property bool heavyPilot: false
     readonly property var robot: game?.myRobot || ({})
     readonly property int number: Number(game?.robotId || 3) % 100
     readonly property bool blue: Number(game?.robotId || 3) >= 100
@@ -153,6 +154,7 @@ Rectangle {
             Layout.preferredHeight: 74 * root.unit
             spacing: 11 * root.unit
             Image {
+                id: portrait
                 objectName: "pilotVehiclePortrait"
                 Layout.preferredWidth: 108 * root.unit
                 Layout.fillHeight: true
@@ -277,6 +279,18 @@ Rectangle {
             font.family: "Bahnschrift"
             font.pixelSize: meter.valueSize
             font.bold: true
+        }
+    }
+
+    Loader {
+        anchors.fill: parent
+        active: root.heavyPilot && root.heavy
+        sourceComponent: DashboardHeavyEffects {
+            teamColor: root.accent
+            gold: Format.heavyGold()
+            installedAt: root.robot.heavy?.installedAt || 0
+            allowed: !!root.robot.heavy?.allowed
+            portraitBounds: portrait.mapToItem(root, Qt.rect(0, 0, portrait.width, portrait.height))
         }
     }
 

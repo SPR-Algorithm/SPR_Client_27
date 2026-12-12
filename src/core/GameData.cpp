@@ -847,7 +847,8 @@ void GameData::updateStandardStatus(RobotData *robot, const robomaster::RobotSta
     }
 
     // 复活检测：若之前HP为0且当前HP>0，视为"复活"，重置 ~ 面板伤害统计
-    if (prevHP == 0 && robot->currentHP > 0) {
+    if (prevHP == 0 && robot->currentHP > 0 &&
+        (!uses2027Protocol() || robot->robotId == m_currentRobotId)) {
         resetInjuryStatsOnRespawn();
     }
 }
@@ -1121,7 +1122,7 @@ QVariantMap GameData::normalizeRobotRespawnStatus(const QVariantMap &status) con
   const quint32 lastTotal = m_lastRespawnStatus.value("total_respawn_progress", 0).toUInt();
   const quint32 lastCurrent = m_lastRespawnStatus.value("current_respawn_progress", 0).toUInt();
 
-  if (isPending && m_lastRespawnStatus.value("is_pending_respawn", false).toBool()) {
+  if (!uses2027Protocol() && isPending && m_lastRespawnStatus.value("is_pending_respawn", false).toBool()) {
     if (total == 0 && lastTotal > 0) total = lastTotal;
     if (lastTotal > 0 && total == lastTotal) {
       if (current == 0 && lastCurrent > 0) current = lastCurrent;
@@ -1131,7 +1132,7 @@ QVariantMap GameData::normalizeRobotRespawnStatus(const QVariantMap &status) con
 
   // 服务端允许免费复活时，以该标志为最终结论。部分完成帧会把 proto3 进度清零，
   // 此处沿用上一帧总进度并投影为完成态，避免界面和快捷键停在最后一步。
-  if (isPending && canFreeRespawn && lastTotal > 0) {
+  if (!uses2027Protocol() && isPending && canFreeRespawn && lastTotal > 0) {
     total = lastTotal;
     current = total;
   }
@@ -1697,6 +1698,10 @@ int GameData::damageWarningPercent() const { return pct(m_injuryWarning, m_injur
  * @details 清零 RobotInjuryStat 映射的所有类别，并触发界面刷新。
  */
 void GameData::resetInjuryStatsOnRespawn() {
+  m_seatInjury.Clear();
+  m_dashboardInjuryBaseline.clear();
+  m_dashboardInjuryChanges.clear();
+  m_dashboardInjuryAt = 0;
   m_injuryTotal = 0;
   m_injury17mm = 0;
   m_injury42mm = 0;
@@ -2095,10 +2100,14 @@ void GameData::updateGlobalUnitStatusInternal(const robomaster::GlobalUnitStatus
 }
 
 void GameData::updateRobotStaticStatus(const robomaster::RobotStaticStatus &data) {
-  //MQTT协议绑定
+  const bool partial = uses2027Protocol();
+  if (!data.robot_id() || data.robot_id() > 255 ||
+      (partial && (data.connection_state() > 1 || data.field_state() > 1 || data.alive_state() > 2)) ||
+      !qIsFinite(data.heat_cooldown_rate()))
+    return;
   const RobotType parsedType =
       robotTypeFromProtocolId(data.robot_id(), data.robot_type());
-  if (parsedType == RobotType::DART) {
+  if (parsedType == RobotType::DART && (!partial || data.has_connection_state())) {
     const bool newDartOnline = (data.connection_state() == 1);
     const bool changed = (!m_hasDartRobotConnectionState) ||
                          (m_dartRobotOnline != newDartOnline);
@@ -2126,10 +2135,11 @@ void GameData::updateRobotStaticStatus(const robomaster::RobotStaticStatus &data
   }
 
   if (uses2027Protocol()) {
-    if (data.connection_state() == 1 && data.max_heat() > 0)
-      m_dashboardMaxHeat.insert(robotId, int(data.max_heat()));
-    else
+    if ((data.has_connection_state() && !data.connection_state()) ||
+        (data.has_max_heat() && !data.max_heat()))
       m_dashboardMaxHeat.remove(robotId);
+    else if (data.has_max_heat() && (data.has_connection_state() || robot->tabStaticConnected))
+      m_dashboardMaxHeat.insert(robotId, int(qMin(data.max_heat(), 65535u)));
   }
   if (tracksHeavyInstallation() && robotId % 100 == 1 &&
       data.connection_state() == 1 && data.field_state() == 0) {
@@ -2159,27 +2169,40 @@ void GameData::updateRobotStaticStatus(const robomaster::RobotStaticStatus &data
     robot->robotId = robotId;
     robot->team = (robotId >= 100) ? TeamColor::BLUE : TeamColor::RED;
     robot->type = parsedType;
-    robot->level = static_cast<quint8>(data.level());
-    robot->maxHP = static_cast<quint16>(data.max_health());
-    robot->currentRoundMaxHP = qMax(robot->currentRoundMaxHP, robot->maxHP);
-    robot->heatLimit = static_cast<quint16>(data.max_heat());
-    robot->coolingValue = static_cast<quint16>(data.heat_cooldown_rate());
-    robot->maxPower = static_cast<quint16>(data.max_power());
-    robot->maxBufferEnergy = static_cast<quint16>(data.max_buffer_energy());
-    robot->maxChassisEnergy = static_cast<quint16>(data.max_chassis_energy());
-    robot->shooterPerformanceSelection =
-        static_cast<quint8>(data.performance_system_shooter());
-    robot->chassisPerformanceSelection =
-        static_cast<quint8>(data.performance_system_chassis());
+    if (!partial || data.has_level())
+      robot->level = qMin(data.level(), 255u);
+    if (!partial || data.has_max_health()) {
+      robot->maxHP = qMin(data.max_health(), 65535u);
+      robot->currentRoundMaxHP = qMax(robot->currentRoundMaxHP, robot->maxHP);
+    }
+    if (!partial || data.has_max_heat())
+      robot->heatLimit = qMin(data.max_heat(), 65535u);
+    if (!partial || data.has_heat_cooldown_rate())
+      robot->coolingValue = quint16(qBound(0.f, data.heat_cooldown_rate(), 65535.f));
+    if (!partial || data.has_max_power())
+      robot->maxPower = qMin(data.max_power(), 65535u);
+    if (!partial || data.has_max_buffer_energy())
+      robot->maxBufferEnergy = qMin(data.max_buffer_energy(), 65535u);
+    if (!partial || data.has_max_chassis_energy())
+      robot->maxChassisEnergy = qMin(data.max_chassis_energy(), 65535u);
+    if (!partial || (data.has_performance_system_shooter() && data.performance_system_shooter() <= 2))
+      robot->shooterPerformanceSelection = quint8(data.performance_system_shooter());
+    if (!partial || (data.has_performance_system_chassis() && data.performance_system_chassis() <= 2))
+      robot->chassisPerformanceSelection = quint8(data.performance_system_chassis());
     const bool previousEngineConnected =
         robot->isClientConnected || robot->isControllerConnected;
     const RobotStatus previousStatus = robot->status;
-    const bool engineConnected = (data.connection_state() != 0);
-    robot->tabStaticConnected = (data.connection_state() == 1);
-    robot->isClientConnected = engineConnected;
-    robot->isControllerConnected = engineConnected;
-    robot->chassisEnabled = (robot->chassisPerformanceSelection != 0);
-    robot->shooterLocked = (robot->shooterPerformanceSelection == 0);
+    const bool engineConnected = partial && !data.has_connection_state()
+        ? previousEngineConnected : data.connection_state() != 0;
+    if (!partial || data.has_connection_state()) {
+      robot->tabStaticConnected = (data.connection_state() == 1);
+      robot->isClientConnected = engineConnected;
+      robot->isControllerConnected = engineConnected;
+    }
+    if (!partial || data.has_performance_system_chassis())
+      robot->chassisEnabled = (robot->chassisPerformanceSelection != 0);
+    if (!partial || data.has_performance_system_shooter())
+      robot->shooterLocked = (robot->shooterPerformanceSelection == 0);
 
     // RobotStaticStatus 只要下发就说明机器人在场内已注册。
     // connection_state=0 只表示硬件连接暂时断开，不应直接标记为 OFFLINE。
@@ -2190,7 +2213,7 @@ void GameData::updateRobotStaticStatus(const robomaster::RobotStaticStatus &data
       robot->status = RobotStatus::OFFLINE;
     } else if (data.alive_state() == 2) {
       robot->status = RobotStatus::DESTROYED;
-    } else {
+    } else if (!partial || data.alive_state() == 1) {
       robot->status = RobotStatus::NORMAL;
     }
 
@@ -2216,8 +2239,12 @@ void GameData::updateRobotStaticStatus(const robomaster::RobotStaticStatus &data
 }
 
 void GameData::updateRobotDynamicStatus(const robomaster::RobotDynamicStatus &data) {
-  if (uses2027Protocol()) {
-    m_dashboardHeat = data.current_heat();
+  const bool partial = uses2027Protocol();
+  if (!qIsFinite(data.current_heat()) || !qIsFinite(data.last_projectile_fire_rate()) ||
+      (partial && data.ByteSizeLong() == 0))
+    return;
+  if (partial && data.has_current_heat()) {
+    m_dashboardHeat = qMax(0.f, data.current_heat());
     m_dashboardHeatAt = QDateTime::currentMSecsSinceEpoch();
   }
   //默认时当前机器人
@@ -2227,7 +2254,7 @@ void GameData::updateRobotDynamicStatus(const robomaster::RobotDynamicStatus &da
     return;
   }
 
-  if (tracksHeavyInstallation() && robotId % 100 == 1) {
+  if (tracksHeavyInstallation() && robotId % 100 == 1 && data.has_total_projectiles_fired()) {
     // In a match the heavy's cumulative count is from its 42 mm mechanism.
     // A late subscriber can recover the final state from the count.
     if (data.total_projectiles_fired() == 0) {
@@ -2241,60 +2268,66 @@ void GameData::updateRobotDynamicStatus(const robomaster::RobotDynamicStatus &da
   robot->shootSpeedLimit = robotShootSpeedLimit(robot->type);
   robot->tabShootSpeedLimit = robotTabShootSpeedLimit(robot->type);
   robot->isClientConnected = true;
-  robot->currentHP = static_cast<quint16>(data.current_health());
-  robot->currentRoundMaxHP = qMax(robot->currentRoundMaxHP, robot->currentHP);
-  {
+  if (!partial || data.has_current_health()) {
+    if (partial && robot->status == RobotStatus::DESTROYED && data.current_health() > 0)
+      resetInjuryStatsOnRespawn();
+    robot->currentHP = qMin(data.current_health(), 65535u);
+    robot->currentRoundMaxHP = qMax(robot->currentRoundMaxHP, robot->currentHP);
+  }
+  if (!partial || data.has_current_heat()) {
     const QDateTime now = QDateTime::currentDateTime();
     const bool recentlyOverridden =
         m_lastLocalHeatSet.isValid() && (m_lastLocalHeatSet.msecsTo(now) < 1500);
     if (!recentlyOverridden) {
-      robot->currentHeat = static_cast<quint16>(data.current_heat());
+      robot->currentHeat = quint16(qBound(0.f, data.current_heat(), 65535.f));
       if (robot->currentHeat <= 0) {
         robot->isHeatOverLimit = false;
       }
     }
   }
-  robot->firerate = static_cast<quint16>(data.last_projectile_fire_rate());
-  robot->launchingFrequency =
-      static_cast<quint16>(data.last_projectile_fire_rate());
-  robot->currentChassisEnergy = uses2027Protocol()
-      ? 0 : static_cast<quint16>(data.current_chassis_energy());
-  robot->power = robot->currentChassisEnergy;
-  robot->bufferEnergy = static_cast<quint16>(data.current_buffer_energy());
-  const quint64 currentExperience = data.current_experience();
-  const quint64 experienceForUpgrade = data.experience_for_upgrade();
-  robot->experience =
-      static_cast<quint16>(qMin<quint64>(currentExperience, 65535ull));
-  robot->maxExperience = static_cast<quint16>(
-      qMin<quint64>(currentExperience + experienceForUpgrade, 65535ull));
-  if (robotId == 1 || robotId == 101) {
-    robot->allowedAmmo42mm = static_cast<quint16>(data.remaining_ammo());
-  } else {
-    robot->allowedAmmo17mm = static_cast<quint16>(data.remaining_ammo());
+  if (!partial || data.has_last_projectile_fire_rate()) {
+    robot->firerate = quint16(qBound(0.f, data.last_projectile_fire_rate(), 65535.f));
+    robot->launchingFrequency = robot->firerate;
   }
-  robot->isOutOfCombat = data.is_out_of_combat();
-  robot->canRemoteHeal = data.can_remote_heal();
-  robot->canRemoteAmmo = data.can_remote_ammo();
+  robot->currentChassisEnergy = partial ? 0 : qMin(data.current_chassis_energy(), 65535u);
+  robot->power = robot->currentChassisEnergy;
+  if (!partial || data.has_current_buffer_energy())
+    robot->bufferEnergy = qMin(data.current_buffer_energy(), 65535u);
+  if (!partial || data.has_current_experience())
+    robot->experience = qMin(data.current_experience(), 65535u);
+  if (!partial || data.has_experience_for_upgrade())
+    robot->maxExperience = qMin<quint64>(quint64(robot->experience) + data.experience_for_upgrade(), 65535);
+  if (!partial || data.has_remaining_ammo()) {
+    auto &remaining = (robotId == 1 || robotId == 101) ? robot->allowedAmmo42mm : robot->allowedAmmo17mm;
+    remaining = qMin(data.remaining_ammo(), 65535u);
+  }
+  if (!partial || data.has_is_out_of_combat())
+    robot->isOutOfCombat = data.is_out_of_combat();
+  if (!partial || data.has_can_remote_heal())
+    robot->canRemoteHeal = data.can_remote_heal();
+  if (!partial || data.has_can_remote_ammo())
+    robot->canRemoteAmmo = data.can_remote_ammo();
   robot->lastUpdateTime = QDateTime::currentDateTime();
-  robot->outOfCombatCountdown = data.out_of_combat_countdown();
+  if (!partial || data.has_out_of_combat_countdown())
+    robot->outOfCombatCountdown = data.out_of_combat_countdown();
 
-  if (robot->currentHP == 0) {
-    robot->status = RobotStatus::DESTROYED;
-  } else if (robot->status == RobotStatus::DESTROYED ||
-             robot->status == RobotStatus::OFFLINE) {
-    robot->status = RobotStatus::NORMAL;
+  if (!partial || data.has_current_health()) {
+    if (robot->currentHP == 0)
+      robot->status = RobotStatus::DESTROYED;
+    else if (robot->status == RobotStatus::DESTROYED || robot->status == RobotStatus::OFFLINE)
+      robot->status = RobotStatus::NORMAL;
   }
 
   emitDataChanged();
   emit myRobotUpdated();
   emit robotDataUpdated(robotId);
 
-  if (!robot->isOutOfCombat) {
+  if ((!partial || data.has_is_out_of_combat()) && !robot->isOutOfCombat) {
     robot->lastDamageTime = QDateTime::currentDateTime();
   }
 
   checkHeatLimit(robot);
-  if(data.current_health() <= 0){
+  if ((!partial || data.has_current_health()) && data.current_health() == 0) {
     //更新小地图上机器人显示状态
     emit robotPositionUpdated(robotId, 0, 0, 0, false);
   }
@@ -3009,6 +3042,31 @@ void GameData::updateGlobalUnitStatus(const robomaster::GlobalUnitStatus &data) 
   emit injuryStatsUpdated();
 }
 
+void GameData::updateRobotRespawn(const robomaster::RobotRespawnStatus &data) {
+  if (!data.ByteSizeLong())
+    return;
+  // A new respawn starts with no inherited progress or payment permissions.
+  const bool pending = data.has_is_pending_respawn() ? data.is_pending_respawn() : m_lastPendingRespawn;
+  QVariantMap status = pending && m_lastPendingRespawn ? m_lastRespawnStatus : QVariantMap{};
+  status["robot_id"] = QString::number(m_currentRobotId);
+  status["is_pending_respawn"] = pending;
+  if (!pending || !m_lastPendingRespawn) {
+    status["total_respawn_progress"] = 0u;
+    status["current_respawn_progress"] = 0u;
+  }
+  if (data.has_total_respawn_progress())
+    status["total_respawn_progress"] = data.total_respawn_progress();
+  if (data.has_current_respawn_progress())
+    status["current_respawn_progress"] = data.current_respawn_progress();
+  if (pending && data.has_can_free_respawn())
+    status["can_free_respawn"] = data.can_free_respawn();
+  if (pending && data.has_gold_cost_for_respawn())
+    status["gold_cost_for_respawn"] = data.gold_cost_for_respawn();
+  if (pending && data.has_can_pay_for_respawn())
+    status["can_pay_for_respawn"] = data.can_pay_for_respawn();
+  processRobotRespawnStatusMap(status);
+}
+
 void GameData::processRobotRespawnStatusMap(const QVariantMap &status) {
   if (uses2027Protocol() && m_gameState.gameProgress != GameStage::BATTLE)
     return;
@@ -3402,11 +3460,16 @@ void GameData::updateGameState(const robomaster::GameInfo &data) {
 }
 //MQTT GameStatus更新
 void GameData::updateGameStatus(const robomaster::GameStatus &data){
-    if (uses2027Protocol()) {
-      if (!data.has_current_stage() || data.current_stage() > 5)
+    const bool partial = uses2027Protocol();
+    const GameStage stage = partial && !data.has_current_stage()
+        ? getCurrentStage() : static_cast<GameStage>(data.current_stage());
+    if (partial) {
+      if (data.current_stage() > 5 || data.ByteSizeLong() == 0 ||
+          (!data.has_current_stage() && !m_dashboardStatusAt))
         return;
-      m_dashboardStatusAt = QDateTime::currentMSecsSinceEpoch();
-      if (data.current_stage() == static_cast<int>(GameStage::SETTLEMENT)) {
+      if (data.has_current_stage() || data.has_stage_countdown_sec())
+        m_dashboardStatusAt = QDateTime::currentMSecsSinceEpoch();
+      if (stage == GameStage::SETTLEMENT) {
         if (data.has_game_result() && data.game_result() <= 2)
           m_officialWinner = static_cast<quint8>(data.game_result());
         if (data.has_end_reason() && data.end_reason() <= 7)
@@ -3421,12 +3484,13 @@ void GameData::updateGameStatus(const robomaster::GameStatus &data){
     const GameStage previousStage = m_gameState.gameProgress;
     const int previousGameTime = m_gameState.gameTime;
     applyOfficialGameStateSnapshot(
-        static_cast<GameStage>(data.current_stage()),
-        static_cast<quint16>(qBound(0, data.stage_countdown_sec(), 65535)),
-        static_cast<quint16>(data.red_score()),
-        static_cast<quint16>(data.blue_score()),
-        static_cast<quint8>(data.current_round()),
-        data.is_paused());
+        stage,
+        partial && !data.has_stage_countdown_sec() ? previousGameTime
+            : qBound(0, data.stage_countdown_sec(), 65535),
+        partial && !data.has_red_score() ? redScore() : qMin(data.red_score(), 65535u),
+        partial && !data.has_blue_score() ? blueScore() : qMin(data.blue_score(), 65535u),
+        partial && !data.has_current_round() ? currentRound() : qMin(data.current_round(), 255u),
+        partial && !data.has_is_paused() ? is_paused() : data.is_paused());
     if (tracksHeavyInstallation() && data.has_stage_elapsed_sec() &&
         data.stage_elapsed_sec() >= 0) {
       m_dashboardHeavyElapsed = data.stage_elapsed_sec();
@@ -3446,17 +3510,23 @@ void GameData::updateGlobalLogisticsStatus(
   const quint32 previousTechLevel = logistics.techLevel;
   const quint32 previousEncryptionLevel = logistics.encryptionLevel;
 
-  logistics.remainingEconomy = data.remaining_economy();
-  if (uses2027Protocol()) {
+  const bool partial = uses2027Protocol();
+  const bool firstEconomy = partial && data.has_remaining_economy() && m_dashboardPreviousEconomy < 0;
+  if (!partial || data.has_remaining_economy())
+    logistics.remainingEconomy = data.remaining_economy();
+  if (partial && data.has_remaining_economy()) {
     if (m_dashboardPreviousEconomy >= 0 && m_dashboardPreviousEconomy != logistics.remainingEconomy) {
       m_dashboardEconomyDelta = qint64(logistics.remainingEconomy) - m_dashboardPreviousEconomy;
       m_dashboardEconomyAt = QDateTime::currentMSecsSinceEpoch();
     }
     m_dashboardPreviousEconomy = logistics.remainingEconomy;
   }
-  logistics.totalEconomyObtained = data.total_economy_obtained();
-  logistics.techLevel = data.tech_level();
-  logistics.encryptionLevel = data.encryption_level();
+  if (!partial || data.has_total_economy_obtained())
+    logistics.totalEconomyObtained = data.total_economy_obtained();
+  if (!partial || data.has_tech_level())
+    logistics.techLevel = data.tech_level();
+  if (!partial || data.has_encryption_level())
+    logistics.encryptionLevel = data.encryption_level();
   if (tracksHeavyInstallation() && matchProfile() == RM::MatchProfile::Rmuc2027 &&
       data.tech_level() >= 3 && data.tech_level() <= 4) {
     grantDashboardHeavyPermission(isBluePerspective ? 101 : 1);
@@ -3476,7 +3546,7 @@ void GameData::updateGlobalLogisticsStatus(
     emit currentTeamEconomyChanged();
   }
 
-  if (previousRemainingEconomy != logistics.remainingEconomy ||
+  if (firstEconomy || previousRemainingEconomy != logistics.remainingEconomy ||
       previousTotalEconomyObtained != logistics.totalEconomyObtained ||
       previousTechLevel != logistics.techLevel ||
       previousEncryptionLevel != logistics.encryptionLevel) {
@@ -4274,6 +4344,10 @@ void GameData::processProtocolData(
     updateRobotModuleStatus(message.robot_module_status());
   } break;
   case robomaster::RoboMasterMessage::kRobotRespawnStatus: {
+    if (uses2027Protocol()) {
+      updateRobotRespawn(message.robot_respawn_status());
+      break;
+    }
     // 将 protobuf 字段转换为 QVariantMap 并转发
     const auto &r = message.robot_respawn_status();
     QVariantMap map;
@@ -4402,7 +4476,14 @@ void GameData::updateRadarInfo(const robomaster::RadarInfoToClient &data) {
 
 
 // === 机器人伤害更新 ===
-void GameData::updateRobotInjury(const robomaster::RobotInjuryStat &data) {
+void GameData::updateRobotInjury(const robomaster::RobotInjuryStat &patch) {
+  if (uses2027Protocol()) {
+    if (!patch.ByteSizeLong())
+      return;
+    m_seatInjury.MergeFrom(patch);
+    m_seatInjury.DiscardUnknownFields();
+  }
+  const auto &data = uses2027Protocol() ? m_seatInjury : patch;
   if (uses2027Protocol())
     recordDashboardInjury(data);
   // 将 RobotInjuryStat 映射到 ~ 面板的五类统计
@@ -4420,18 +4501,35 @@ void GameData::updateRobotInjury(const robomaster::RobotInjuryStat &data) {
 }
 
 // === 模块在线状态更新（RobotModuleStatus）MQTT协议处理 ===
-void GameData::updateRobotModuleStatus(const robomaster::RobotModuleStatus &data) {
+void GameData::updateRobotModuleStatus(const robomaster::RobotModuleStatus &patch) {
+  if (uses2027Protocol()) {
+    if (!patch.ByteSizeLong())
+      return;
+    m_seatModules.MergeFrom(patch);
+    m_seatModules.DiscardUnknownFields();
+  }
+  const auto &data = uses2027Protocol() ? m_seatModules : patch;
   // 1. 更新结构化 Map，供 DamagePanel 和 LeftBottomPanel 精确引用
-  m_robotModuleStatusMap["power_manager"] = data.power_manager();
-  m_robotModuleStatusMap["rfid"] = data.rfid();
-  m_robotModuleStatusMap["light_strip"] = data.light_strip();
-  m_robotModuleStatusMap["small_shooter"] = data.small_shooter();
-  m_robotModuleStatusMap["big_shooter"] = data.big_shooter();
-  m_robotModuleStatusMap["uwb"] = data.uwb();
-  m_robotModuleStatusMap["armor"] = data.armor();
-  m_robotModuleStatusMap["video_transmission"] = data.video_transmission();
-  m_robotModuleStatusMap["capacitor"] = data.capacitor();
-  m_robotModuleStatusMap["main_controller"] = data.main_controller();
+  if (!uses2027Protocol() || data.has_power_manager())
+    m_robotModuleStatusMap["power_manager"] = data.power_manager();
+  if (!uses2027Protocol() || data.has_rfid())
+    m_robotModuleStatusMap["rfid"] = data.rfid();
+  if (!uses2027Protocol() || data.has_light_strip())
+    m_robotModuleStatusMap["light_strip"] = data.light_strip();
+  if (!uses2027Protocol() || data.has_small_shooter())
+    m_robotModuleStatusMap["small_shooter"] = data.small_shooter();
+  if (!uses2027Protocol() || data.has_big_shooter())
+    m_robotModuleStatusMap["big_shooter"] = data.big_shooter();
+  if (!uses2027Protocol() || data.has_uwb())
+    m_robotModuleStatusMap["uwb"] = data.uwb();
+  if (!uses2027Protocol() || data.has_armor())
+    m_robotModuleStatusMap["armor"] = data.armor();
+  if (!uses2027Protocol() || data.has_video_transmission())
+    m_robotModuleStatusMap["video_transmission"] = data.video_transmission();
+  if (!uses2027Protocol() || data.has_capacitor())
+    m_robotModuleStatusMap["capacitor"] = data.capacitor();
+  if (!uses2027Protocol() || data.has_main_controller())
+    m_robotModuleStatusMap["main_controller"] = data.main_controller();
 
   //获取当前机器人类型（是否是英雄）
   const RobotData *currentRobot = getCurrentRobot();
@@ -4473,30 +4571,37 @@ void GameData::updateRobotModuleStatus(const robomaster::RobotModuleStatus &data
   };
 
   // 装甲四块使用同一个在线值（来自 data.armor）
-  addModule("装甲0", data.armor());
-  addModule("装甲1", data.armor());
-  addModule("装甲2", data.armor());
-  addModule("装甲3", data.armor());
+  if (!uses2027Protocol() || data.has_armor()) {
+    for (int i = 0; i < 4; ++i)
+      addModule(QStringLiteral("装甲%1").arg(i), data.armor());
+  }
   // 17mm测速（来自 small_shooter）(用发射机构状态)
   //如果是英雄，则绑定42mm
   if (isHero) {
-    addModule("42mm测速", data.big_shooter());
+    if (!uses2027Protocol() || data.has_big_shooter())
+      addModule("42mm测速", data.big_shooter());
   }
   else{
-    addModule("17mm测速", data.small_shooter());
+    if (!uses2027Protocol() || data.has_small_shooter())
+      addModule("17mm测速", data.small_shooter());
   }
   // 图传（来自 video_transmission）
-  addModule("图传", data.video_transmission());
+  if (!uses2027Protocol() || data.has_video_transmission())
+    addModule("图传", data.video_transmission());
   // RFID（来自 rfid）
-  addModule("RFID", data.rfid());
+  if (!uses2027Protocol() || data.has_rfid())
+    addModule("RFID", data.rfid());
   // UWB（来自 uwb）
-  addModule("UWB", data.uwb());
+  if (!uses2027Protocol() || data.has_uwb())
+    addModule("UWB", data.uwb());
   // WIFI 暂无真实上报，这里仅用于 UI 占位，不参与离线系统消息。
   addModule("WIFI", 0, false);
   // 灯条仅显示一个：灯条0（来自 light_strip）
-  addModule("灯条0", data.light_strip());
+  if (!uses2027Protocol() || data.has_light_strip())
+    addModule("灯条0", data.light_strip());
   // 电容（来自 capacitor）
-  addModule("电容", data.capacitor());
+  if (!uses2027Protocol() || data.has_capacitor())
+    addModule("电容", data.capacitor());
 
   emit moduleListChanged();
   if (heavyPermissionChanged)

@@ -11,12 +11,18 @@ Item {
     required property bool structures
     required property var stats
     property bool compact: false
+    property real baseEntrance: 1
+    property real outpostEntrance: 1
     readonly property string side: blue ? "blue" : "red"
     readonly property color accent: blue ? "#85c6f2" : "#fa9083"
     readonly property color outpostAccent: stats.outpostOwnerRed === undefined ? accent
         : (stats.outpostOwnerRed ? "#ff9d90" : "#8cc8ff")
     readonly property real unit: bars.height / 58
     readonly property int flagSize: compact ? 26 : 33
+
+    function rowShift(entrance: real): real {
+        return -(width + 8) * (1 - entrance)
+    }
 
     Row {
         id: teamTitle
@@ -108,7 +114,11 @@ Item {
                 ctx.translate(width, 0)
                 ctx.scale(-1, 1)
             }
+            ctx.save()
+            ctx.translate(root.rowShift(root.baseEntrance), 0)
             plate(4, 27, root.stats.baseHp, 10000, root.blue, root.accent)
+            ctx.restore()
+            ctx.translate(root.rowShift(root.outpostEntrance), 0)
             plate(34, 51, root.stats.outpostHp, 1000,
                   root.stats.outpostOwnerRed === undefined ? root.blue : !root.stats.outpostOwnerRed, root.outpostAccent)
             ctx.restore()
@@ -116,6 +126,8 @@ Item {
         Connections {
             target: root
             function onStatsChanged() { bars.requestPaint() }
+            function onBaseEntranceChanged() { bars.requestPaint() }
+            function onOutpostEntranceChanged() { bars.requestPaint() }
         }
     }
 
@@ -135,7 +147,12 @@ Item {
             id: labelRow
             required property var modelData
             required property int index
+            readonly property real entrance: index === 0 ? root.baseEntrance : root.outpostEntrance
             x: root.blue ? root.width - width - 8 : 8
+            opacity: Math.min(1, entrance * 3)
+            transform: Translate {
+                x: (root.blue ? -1 : 1) * root.rowShift(labelRow.entrance)
+            }
             y: bars.y + modelData.top * root.unit
             height: (modelData.bottom - modelData.top) * root.unit
             layoutDirection: root.blue ? Qt.RightToLeft : Qt.LeftToRight

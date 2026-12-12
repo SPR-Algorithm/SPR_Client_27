@@ -21,6 +21,7 @@ Item {
     // qmllint disable unqualified
     readonly property var gameDataContext: typeof gameData !== "undefined" ? gameData : null
     readonly property bool commandStyle: Boolean(gameDataContext?.uses2027Protocol)
+    property bool heavyPilot: false
     // qmllint enable unqualified
 
     // === 数据属性（绑定 gameData 上下文） ===
@@ -255,7 +256,10 @@ Item {
         anchors.rightMargin: 12
         anchors.topMargin: 8
         anchors.bottomMargin: 12
-        sourceComponent: Tactical.PilotRobotCard { game: root.gameDataContext }
+        sourceComponent: Tactical.PilotRobotCard {
+            game: root.gameDataContext
+            heavyPilot: root.heavyPilot
+        }
     }
 
     // =============================================

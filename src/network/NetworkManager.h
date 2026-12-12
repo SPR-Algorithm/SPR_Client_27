@@ -31,6 +31,8 @@
 // --- 头文件包含 ---
 #include "../core/GameData.h" // 比赛数据中心，用于存储解析后的比赛状态
 #include "Protocol.h"         // 协议处理类，提供 Protobuf 序列化/反序列化
+#include "ControllerProtocol.h"
+#include <QElapsedTimer>
 #include <QHostAddress>       // Qt 网络地址类
 #include <QObject>            // Qt 基础对象类
 #include <QUdpSocket>         // Qt UDP 套接字类
@@ -167,6 +169,9 @@ public:
 #endif
 
   // --- 数据发送 ---
+
+  bool armSeatConnected() const;
+  bool sendArmCommand(const ControllerProtocol::ArmCommand &command);
 
   /**
    * @brief 发送原始字节数据
@@ -344,6 +349,8 @@ signals:
    * @param data 需要交给视频解码链的原始负载
    */
   void customVideoPayloadReceived(const QByteArray &data);
+  void armFeedbackReceived(const ControllerProtocol::ArmFeedback &feedback);
+  void mqttConnectionChanged(bool connected);
 
 #ifdef RM_HAS_MQTT
   /**
@@ -400,7 +407,7 @@ private:
    * @param topic 主题名称
    * @param payload 消息载荷
    */
-  void processMqttMessage(const QString &topic, const QByteArray &payload);
+  Q_SLOT void processMqttMessage(const QString &topic, const QByteArray &payload);
 
   /**
    * @brief 解析 CustomByteBlock 数据
@@ -417,6 +424,7 @@ private:
   // --- MQTT 成员变量 ---
   MqttManager *m_mqttManager = nullptr; ///< MQTT 客户端管理器
   bool m_hasMqttGameStatus = false; ///< 是否已有 MQTT 比赛全局状态
+  QElapsedTimer m_armPublishClock;
   robomaster::GameStage m_lastMqttStage =
       robomaster::STAGE_NOT_STARTED; ///< 最近一次 MQTT 比赛阶段
   quint16 m_lastMqttTimeRemaining = 420; ///< 最近一次 MQTT 阶段剩余时间 (秒)

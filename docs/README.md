@@ -14,6 +14,7 @@
 | 我想先看它解决什么问题 | [项目 README](../README.md) | 核心能力、系统图和已知限制 |
 | 我想在本地跑起来 | [客户端使用指南](getting-started/user-guide.md) | [配置说明](getting-started/configuration.md)与[模拟器说明](../sim/README.md) |
 | 我要操作客户端 | [客户端快捷键](getting-started/keyboard-shortcuts.md) | 视图切换、选车与操作手面板 |
+| 我要做操作间控制器 | [控制器固件对接单](getting-started/controller-firmware.md) | [客户端联调与车端帧](getting-started/custom-controller.md) |
 | 我想读懂代码和架构 | [学习路径](learning-path.md) | 架构、线程、协议和测试专题 |
 | 我想提交一个改动 | [客户端开发指南](rm26-client-dev-guide.md) | [贡献指南](../CONTRIBUTING.md) |
 | 我负责准备正式发布 | [开源发行与打包契约](maintainers/packaging-contract.md) | [公开镜像发布手册](maintainers/public-release-runbook.md) |
