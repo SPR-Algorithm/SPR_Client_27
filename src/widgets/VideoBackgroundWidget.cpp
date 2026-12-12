@@ -411,8 +411,12 @@ void VideoBackgroundWidget::refreshScaledFrameLocked() {
     return;
   }
 
-  const QImage frameForDisplay =
-      m_rotateVideo180 ? m_currentFrame.mirrored(true, true) : m_currentFrame;
+  const QImage frameForDisplay = !m_rotateVideo180 ? m_currentFrame
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+      : m_currentFrame.flipped(Qt::Horizontal | Qt::Vertical);
+#else
+      : m_currentFrame.mirrored(true, true);
+#endif
   m_scaledFrame = frameForDisplay.scaled(size(), Qt::IgnoreAspectRatio,
                                          Qt::FastTransformation);
   m_scaledFrameTargetSize = size();

@@ -51,13 +51,19 @@ QString officialReason(int reason) {
 }
 
 void GameData::resetDashboardSeat(bool teamChanged) {
+  m_seatModules.Clear();
+  m_sentryControl = -1;
+  if (uses2027Protocol()) {
+    resetInjuryStatsOnRespawn();
+    m_robotModuleStatusMap.clear();
+    m_lastModuleOnlineStates.clear();
+    m_moduleStatus.clear();
+    emit moduleListChanged();
+  }
   m_dashboardHeatAt = 0;
   m_dashboardHeatPenaltyUntil = 0;
   if (uses2027Protocol())
     resetDashboardRespawn();
-  m_dashboardInjuryBaseline.clear();
-  m_dashboardInjuryChanges.clear();
-  m_dashboardInjuryAt = 0;
   if (teamChanged) {
     m_dashboardAmmo.clear();
     m_dashboardSentry.clear();
@@ -162,6 +168,55 @@ void GameData::recordDashboardUnits(const robomaster::GlobalUnitStatus &data) {
       data.has_total_damage_ally() || data.has_base_health()) {
     m_dashboardUnitsAt = QDateTime::currentMSecsSinceEpoch();
   }
+}
+
+void GameData::updateRobotPerformance(const robomaster::RobotPerformanceSelectionSync &data) {
+  auto *robot = findRobotById(m_currentRobotId);
+  if (!uses2027Protocol() || !robot || !data.ByteSizeLong() ||
+      data.sentry_control() > 1 || data.shooter() > 2 || data.chassis() > 2)
+    return;
+  if (data.has_shooter())
+    robot->shooterPerformanceSelection = data.shooter();
+  if (data.has_chassis())
+    robot->chassisPerformanceSelection = data.chassis();
+  if (data.has_sentry_control())
+    m_sentryControl = data.sentry_control();
+  emit myRobotUpdated();
+  emit robotDataUpdated(m_currentRobotId);
+  emitDataChanged();
+}
+
+void GameData::receiveMapClick(const robomaster::MapClickInfo &data) {
+  // §2.2.17 assigns category to wire field 3 and destination kind to field 6.
+  if (!uses2027Protocol() || data.is_send_all() > 2 ||
+      (data.has_robot_id() && data.robot_id().size() != 7) ||
+      data.mode() < 1 || data.mode() > 4)
+    return;
+  if (data.has_is_send_all() && data.is_send_all() == 0 &&
+      data.robot_id().find(char(m_currentRobotId)) == std::string::npos)
+    return;
+  if (data.is_send_all() == 1 && m_currentRobotId % 100 == 7)
+    return;
+  static const QStringList names{QString(), QStringLiteral("攻击"), QStringLiteral("防御"),
+                                 QStringLiteral("警戒"), QStringLiteral("自定义")};
+  QString label = names.at(data.mode());
+  if (data.mode() == 4) {
+    if (data.ascii() > 127 || !QByteArrayLiteral("CDEFGHIJKLNOQRSTUVWXYZ").contains(char(data.ascii())))
+      return;
+    label = QChar(ushort(data.ascii()));
+  }
+  QString destination;
+  if (data.type() == 1 && data.has_map_x() && data.has_map_y() &&
+      qIsFinite(data.map_x()) && qIsFinite(data.map_y()) &&
+      data.map_x() >= 0 && data.map_y() >= 0 &&
+      data.map_x() <= fieldWidth() && data.map_y() <= fieldHeight()) {
+    destination = QStringLiteral("(%1, %2)").arg(data.map_x(), 0, 'f', 1).arg(data.map_y(), 0, 'f', 1);
+  } else if (data.type() == 2 && data.enemy_id() > 0 && data.enemy_id() <= 255) {
+    destination = QStringLiteral("对方 %1 号").arg(data.enemy_id() % 100);
+  } else {
+    return;
+  }
+  addSystemMessage(QStringLiteral("地图标记 · %1  %2").arg(label, destination));
 }
 
 void GameData::recordDashboardInjury(const robomaster::RobotInjuryStat &data) {
@@ -444,6 +499,8 @@ QVariantMap GameData::dashboardData() const {
   result.insert("blueDarts", m_dashboardBlueDarts);
   if (now - m_dashboardInjuryAt <= dashboardNoticeTimeoutMs)
     result.insert("injury", m_dashboardInjuryChanges);
+  if (m_sentryControl >= 0)
+    result.insert("sentryControl", m_sentryControl);
   if (m_dashboardPreviousEconomy >= 0)
     result.insert("economyReported", true);
   if (now - m_dashboardEconomyAt <= dashboardNoticeTimeoutMs)

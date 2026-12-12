@@ -10,6 +10,9 @@ Rectangle {
     required property var robot
     required property bool blue
     required property color sideSurface
+    property real surfaceOpacity: 1
+    property real portraitOpacity: 1
+    property real textOpacity: 1
     readonly property color accent: blue ? "#8ac8fb" : "#f69589"
     readonly property bool aerial: robot.number === 6
     readonly property bool isHeavy: robot.number === 1
@@ -38,6 +41,7 @@ Rectangle {
 
     Canvas {
         id: pattern
+        opacity: root.surfaceOpacity
         anchors.fill: parent
         anchors.margins: 1
         onWidthChanged: requestPaint()
@@ -74,6 +78,7 @@ Rectangle {
     Rectangle {
         x: 1
         y: 1
+        opacity: root.surfaceOpacity
         width: (parent.width - 2) * root.progress
         height: parent.height - 2
         gradient: Gradient {
@@ -100,6 +105,7 @@ Rectangle {
 
     Item {
         id: portrait
+        opacity: root.portraitOpacity
         x: 12
         anchors.verticalCenter: parent.verticalCenter
         anchors.verticalCenterOffset: root.showsHeavyForm ? 8 : 0
@@ -128,16 +134,25 @@ Rectangle {
     Rectangle {
         x: 8
         y: 4
+        opacity: root.surfaceOpacity
         width: 17
         height: 16
         radius: 2
         color: "#1d2734"
         border.color: root.robot.selected ? "#b8f4da" : Qt.alpha(root.accent, 0.58)
-        Text { anchors.centerIn: parent; text: root.robot.number; color: root.accent; font.pixelSize: 10; font.bold: true }
+        Text {
+            anchors.centerIn: parent
+            opacity: root.textOpacity
+            text: root.robot.number
+            color: root.accent
+            font.pixelSize: 10
+            font.bold: true
+        }
     }
 
     RowLayout {
         id: heavyHeader
+        opacity: root.textOpacity
         visible: root.showsHeavyForm
         anchors.left: parent.left
         anchors.leftMargin: 29
@@ -160,6 +175,7 @@ Rectangle {
     }
 
     ColumnLayout {
+        opacity: root.textOpacity
         anchors.left: portrait.right
         anchors.leftMargin: 6
         anchors.right: parent.right
@@ -257,6 +273,7 @@ Rectangle {
 
     Loader {
         id: heavyEffect
+        opacity: root.portraitOpacity
         anchors.fill: parent
         active: root.showsHeavyForm
         z: 10

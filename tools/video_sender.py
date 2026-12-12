@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-video_sender.py - RoboMaster 2026 视频协议测试发送器
+video_sender.py - RoboMaster 2026/2027 视频协议测试发送器
 
 根据官方协议规范，将视频文件转换为 HEVC 并通过 UDP 发送。
 
@@ -33,7 +33,7 @@ from sim.server.hevc_annexb import HevcAnnexBFrameExtractor
 # 配置常量
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 3334
-MTU_SIZE = 1400  # UDP 最大传输单元（留余量避免分片）
+MTU_SIZE = 1400 - struct.calcsize(">HHI")  # 1400 字节包含 8 字节大端包头
 
 
 def send_video_as_hevc_udp(video_path: str, host: str, port: int, loop: bool = True):
@@ -55,7 +55,7 @@ def send_video_as_hevc_udp(video_path: str, host: str, port: int, loop: bool = T
     process = None
 
     print(f"[video_sender] 开始发送到 {host}:{port}")
-    print(f"[video_sender] MTU: {MTU_SIZE}")
+    print(f"[video_sender] HEVC payload per datagram: {MTU_SIZE} bytes")
     print(f"[video_sender] 循环模式: {'开启' if loop else '关闭'}")
 
     try:

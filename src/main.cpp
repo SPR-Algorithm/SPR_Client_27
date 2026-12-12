@@ -9,6 +9,7 @@
  */
 
 #include "ui/MainWindow.h"
+#include "ui/StartupVideo.h"
 #include "core/LogFileNaming.h"
 #include <QApplication>
 #include <QCoreApplication>
@@ -259,8 +260,8 @@ int main(int argc, char *argv[]) {
   // RM::MainWindow 是2025赛季及以后版本的主界面类
   RM::MainWindow window;
 
-  // 显示主窗口
-  window.showFullScreen();
+  RM::StartupVideo startup(window);
+  startup.play();
 
   // 进入应用程序主事件循环，等待事件（如鼠标点击、键盘输入）
   const int exitCode = app.exec();

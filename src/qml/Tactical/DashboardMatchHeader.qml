@@ -11,6 +11,8 @@ Rectangle {
     required property string redTeamName
     required property string blueTeamName
     property bool compact: false
+    property real baseEntrance: 1
+    property real outpostEntrance: 1
     readonly property bool bases: Boolean(game?.hasBases)
     readonly property color redAccent: "#fa9083"
     readonly property color blueAccent: "#85c6f2"
@@ -56,6 +58,8 @@ Rectangle {
             teamName: root.redTeamName
             structures: root.bases
             stats: root.structureStats(false)
+            baseEntrance: root.baseEntrance
+            outpostEntrance: root.outpostEntrance
         }
         ColumnLayout {
             Layout.minimumWidth: root.clockWidth
@@ -181,6 +185,8 @@ Rectangle {
             teamName: root.blueTeamName
             structures: root.bases
             stats: root.structureStats(true)
+            baseEntrance: root.baseEntrance
+            outpostEntrance: root.outpostEntrance
         }
     }
 }

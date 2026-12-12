@@ -7,6 +7,7 @@ Canvas {
 
     property color redSurface: "#493038"
     property color blueSurface: "#31445d"
+    property real assembly: 1
 
     onRedSurfaceChanged: requestPaint()
     onBlueSurfaceChanged: requestPaint()
@@ -34,5 +35,23 @@ Canvas {
         ctx.clearRect(0, 0, width, height)
         ctx.fillStyle = gradient
         ctx.fillRect(0, 0, width, height)
+    }
+
+    // Animate a single diagonal gap over the cached team gradient.
+    Item {
+        anchors.fill: parent
+        visible: root.assembly < 1
+        clip: true
+        Rectangle {
+            readonly property real radians: rotation * Math.PI / 180
+            anchors.centerIn: parent
+            rotation: 16
+            width: (parent.width * Math.cos(radians) + parent.height * Math.sin(radians))
+                * (1 - root.assembly)
+            height: parent.height * Math.cos(radians) + parent.width * Math.sin(radians) + 2
+            color: "#101820"
+            Rectangle { width: 2; height: parent.height; color: "#9968555c" }
+            Rectangle { anchors.right: parent.right; width: 2; height: parent.height; color: "#99526573" }
+        }
     }
 }

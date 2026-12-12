@@ -1,5 +1,7 @@
 #include "core/GameData.h"
+#include "network/ControllerLink.h"
 #include "ui/MainWindow.h"
+#include "ui/StartupVideo.h"
 #include "widgets/GameResultWidget.h"
 #include "widgets/HeroVideoWidget.h"
 #include "widgets/VideoBackgroundWidget.h"
@@ -10,11 +12,14 @@
 #include <QImage>
 #include <QKeyEvent>
 #include <QLineEdit>
+#include <QMediaPlayer>
 #include <QQuickItem>
 #include <QQuickWidget>
 #include <QScopeGuard>
 #include <QSignalSpy>
+#include <QTcpSocket>
 #include <QToolTip>
+#include <QVideoSink>
 #include <QWidget>
 #include <QtTest>
 #include <algorithm>
@@ -283,10 +288,12 @@ private slots:
     QTRY_VERIFY(page->findChild<QQuickItem *>("commandDashboardMap"));
 
     const QString screenshotDir = qEnvironmentVariable("RM_DASHBOARD_SCREENSHOTS");
-    auto capture = [&](const QString &name, bool includeWidgets = false) {
+    if (!screenshotDir.isEmpty())
+      QVERIFY(QDir().mkpath(screenshotDir));
+    auto capture = [&](const QString &name, bool includeWidgets = false, int settleMs = 360) {
       if (screenshotDir.isEmpty())
         return;
-      QTest::qWait(360);
+      QTest::qWait(settleMs);
       const QImage image = includeWidgets ? window.grab().toImage() : screen->grabFramebuffer();
       QVERIFY2(!image.isNull(), qPrintable(name));
       QVERIFY(image.save(QDir(screenshotDir).filePath(name)));
@@ -435,11 +442,46 @@ private slots:
     units(126, 126, 215);
     QTRY_COMPARE(game->dashboardData().value("leadingSide").toInt(), 0);
     QTRY_VERIFY(label().contains(QStringLiteral("均势")));
+
+    const auto *health = findVisualItem(page, QStringLiteral("redDashboardHealth"));
+    const auto *heavy = findVisualItem(page, QStringLiteral("redHeavyCard"));
+    QVERIFY(health && heavy);
+    const double entranceDuration = page->property("startupEntranceDuration").toDouble();
+    auto seekEntrance = [&](int milliseconds) {
+      page->setProperty("startupEntranceProgress", milliseconds / entranceDuration);
+    };
+    seekEntrance(200);
+    QCOMPARE(map->property("shutterOpening").toDouble(), 0.0);
+    capture("startup-01-background.png", false, 60);
+    seekEntrance(430);
+    capture("startup-02-shutters.png", false, 60);
+    seekEntrance(675);
+    QVERIFY(map->property("shutterOpening").toDouble() > 0.0 &&
+            map->property("shutterOpening").toDouble() < 1.0);
+    capture("startup-03-map-reveal.png", false, 60);
+    seekEntrance(1200);
+    QCOMPARE(map->property("shutterOpening").toDouble(), 1.0);
+    QCOMPARE(heavy->property("textOpacity").toDouble(), 0.0);
+    capture("startup-04-rosters.png", false, 60);
+    seekEntrance(1550);
+    QVERIFY(health->property("baseEntrance").toDouble() > 0.0);
+    QCOMPARE(health->property("outpostEntrance").toDouble(), 0.0);
+    capture("startup-05-base.png", false, 60);
+    seekEntrance(1740);
+    QCOMPARE(health->property("baseEntrance").toDouble(), 1.0);
+    QVERIFY(health->property("outpostEntrance").toDouble() > 0.0);
+    QVERIFY(heavy->property("textOpacity").toDouble() > 0.0);
+    capture("startup-06-outpost.png", false, 60);
+    page->setProperty("startupEntranceProgress", 1.0);
+    QCOMPARE(health->property("outpostEntrance").toDouble(), 1.0);
+    QCOMPARE(heavy->property("textOpacity").toDouble(), 1.0);
     capture("02-neutral.png");
 
+    stage(4, 98);
     units(148, 126, 174);
     QTRY_VERIFY(label().contains(QStringLiteral("红方领先")));
     capture("03-red-leading.png");
+    stage(4, 98);
     units(126, 148, 174);
     QTRY_VERIFY(label().contains(QStringLiteral("蓝方领先")));
     const auto data = game->dashboardData();
@@ -616,6 +658,11 @@ private slots:
     QCOMPARE(game->dashboardData().value("redOutpostHp").toInt(), 500);
     QCOMPARE(game->dashboardData().value("blueBaseHp").toInt(), 7260);
     capture("11-blue-view.png");
+    if (!screenshotDir.isEmpty()) {
+      seekEntrance(675);
+      capture("startup-07-blue-view.png", false, 60);
+      page->setProperty("startupEntranceProgress", 1.0);
+    }
     game->setCurrentRobotId(3);
 
     for (const auto profile : {RM::MatchProfile::Rmul3v3, RM::MatchProfile::Rmul1v1}) {
@@ -641,6 +688,12 @@ private slots:
         game->addSystemMessage(QStringLiteral("蓝方步兵进入赛场"), "#8dc4ff");
       }
       capture(profile == RM::MatchProfile::Rmul3v3 ? "08-3v3.png" : "09-1v1.png");
+      if (!screenshotDir.isEmpty()) {
+        seekEntrance(675);
+        capture(profile == RM::MatchProfile::Rmul3v3 ? "startup-08-3v3.png" : "startup-09-1v1.png",
+                false, 60);
+        page->setProperty("startupEntranceProgress", 1.0);
+      }
 
       sendKey(QEvent::KeyPress, Qt::Key_T, Qt::ControlModifier);
       QTRY_VERIFY(!screen->isVisible() && findPilotHud() && findPilotHud()->isVisible());
@@ -704,6 +757,319 @@ private slots:
     capture("10-settlement.png", true);
     QTest::keyClick(result, Qt::Key_Escape);
     QTRY_VERIFY(!result->isVisible());
+  }
+
+  void testCustomControllerSettingsOpensTheRealLink() {
+    RM::MainWindow window;
+    window.resize(1536, 960);
+    window.show();
+    window.toggleSettingsPanel();
+    auto *link = window.findChild<RM::ControllerLink *>();
+    QVERIFY(link);
+    QQuickWidget *settings = nullptr;
+    for (auto *panel : window.findChildren<QQuickWidget *>()) {
+      if (panel->source().path().endsWith(QStringLiteral("/SettingsPanel.qml")))
+        settings = panel;
+    }
+    QVERIFY(settings && settings->isVisible() && settings->rootObject());
+    auto *root = settings->rootObject();
+    auto *button = root->findChild<QQuickItem *>("controllerSettingsButton");
+    auto *player = root->findChild<QQuickItem *>("playerSettingsButton");
+    auto *setup = root->findChild<QQuickItem *>("controllerSetup");
+    QVERIFY(button && player && button->isVisible());
+    QVERIFY(setup && !setup->isVisible());
+    const QString output = qEnvironmentVariable("RM_CONTROLLER_SCREENSHOT");
+    if (!output.isEmpty()) {
+      QTest::qWait(190);
+      QVERIFY(settings->grabFramebuffer().save(output + ".player.png"));
+    }
+    QVERIFY(QMetaObject::invokeMethod(root, "selectRobotByShortcut",
+                                     Q_ARG(QVariant, QVariant(QStringLiteral("R3 - Standard")))));
+    QVERIFY(root->property("robotShortcutPending").toBool());
+    QVERIFY(QMetaObject::invokeMethod(button, "clicked"));
+    QVERIFY(!root->property("robotShortcutPending").toBool());
+    QVERIFY(setup->isVisible());
+    auto *monitor = setup->findChild<QQuickItem *>("jointMonitor");
+    QVERIFY(monitor);
+    QTRY_VERIFY(monitor->width() > setup->width() / 2 && monitor->x() + monitor->width() <= setup->width() + 1);
+    auto *local = setup->findChild<QQuickItem *>("localPreviewButton");
+    QVERIFY(local && local->isEnabled());
+    QVERIFY(QMetaObject::invokeMethod(local, "clicked"));
+    QVERIFY(link->status().value("previewPort").toUInt() > 0);
+    auto *forward = setup->findChild<QQuickItem *>("forwardArmButton");
+    QVERIFY(forward && !forward->isEnabled());
+    auto *command = setup->findChild<QQuickItem *>("controllerPreviewCommand");
+    QVERIFY(command && command->isVisible());
+    QVERIFY(command->property("text").toString().endsWith(link->status().value("previewPort").toString()));
+    if (!output.isEmpty()) {
+      QTcpSocket controller;
+      controller.connectToHost(QHostAddress::LocalHost, link->status().value("previewPort").toUInt());
+      QTRY_COMPARE(controller.state(), QAbstractSocket::ConnectedState);
+      using namespace RM::ControllerProtocol;
+      controller.write(encodeSample(Sample{1, false, {{-3540, 2900, 820, 4730, -1280, 6700}, 3500}}));
+      QTRY_VERIFY(link->status().value("inputFresh").toBool());
+      auto *firstValue = findVisualItem(setup, QStringLiteral("inputValue0"));
+      QVERIFY(firstValue);
+      QTRY_COMPARE(firstValue->property("text").toString(), QStringLiteral("-35.4%"));
+      QVERIFY(settings->grabFramebuffer().save(output));
+    }
+    QVERIFY(QMetaObject::invokeMethod(player, "clicked"));
+    QVERIFY(!setup->isVisible());
+    QVERIFY(link->status().value("open").toBool());
+    QVERIFY(QMetaObject::invokeMethod(button, "clicked"));
+    QVERIFY(QMetaObject::invokeMethod(local, "clicked"));
+    QVERIFY(!link->status().value("open").toBool());
+    auto *close = root->findChild<QQuickItem *>("settingsClose");
+    QVERIFY(close && QMetaObject::invokeMethod(close, "clicked"));
+    QVERIFY(!settings->isVisible());
+  }
+
+  void testHeavyPilotFollowsConfirmedSeat() {
+    qputenv("RM_MATCH_PROFILE", "rmuc2027");
+    qputenv("RM_CLIENT_ROBOT_ID", "3");
+    qunsetenv("RM_START_VIEW");
+    const auto reset = qScopeGuard([] {
+      qputenv("RM_MATCH_PROFILE", "legacy2026");
+      qunsetenv("RM_CLIENT_ROBOT_ID");
+    });
+    RM::MainWindow window;
+    window.resize(1536, 960);
+    window.show();
+    auto *game = window.findChild<GameData *>();
+    auto *link = window.findChild<RM::ControllerLink *>();
+    auto *tactical = window.findChild<QQuickWidget *>("tacticalPageWidget");
+    auto *deck = window.findChild<QQuickWidget *>("heavyPilotDeck");
+    auto *entry = window.findChild<QQuickWidget *>("heavyPilotEntry");
+    auto *vehicle = window.findChild<QQuickWidget *>("pilotVehiclePanel");
+    auto *map = window.findChild<QQuickWidget *>("pilotMiniMap");
+    QVERIFY(game && link && tactical && vehicle && map);
+    QVERIFY(deck && deck->rootObject() && entry && entry->rootObject());
+    QVERIFY(tactical->isVisible() && !deck->isVisible() && !entry->isVisible());
+    QQuickWidget *settings = nullptr;
+    for (auto *panel : window.findChildren<QQuickWidget *>()) {
+      if (panel->source().path().endsWith("/SettingsPanel.qml"))
+        settings = panel;
+    }
+    QVERIFY(settings && settings->rootObject());
+    auto *root = settings->rootObject();
+    auto *login = root->findChild<QQuickItem *>("loginButton");
+    QVERIFY(login);
+    const auto output = qEnvironmentVariable("RM_HEAVY_DIR");
+    auto capture = [&](const QString &name) {
+      if (!output.isEmpty())
+        QVERIFY(window.grab().save(QDir(output).filePath(name + ".png")));
+    };
+    auto *video = window.findChild<RM::VideoBackgroundWidget *>();
+    QVERIFY(video);
+    if (!output.isEmpty())
+      video->playUrl(QStringLiteral("udp://127.0.0.1:0"));
+    auto showFrame = [&] {
+      if (output.isEmpty())
+        return;
+      const QImage frame(":/images/tactical_camera_preview_default.png");
+      QVERIFY(!frame.isNull());
+      const auto count = video->presentedFrameCount();
+      QVERIFY(QMetaObject::invokeMethod(video, "onImageReceived", Qt::DirectConnection, Q_ARG(QImage, frame)));
+      QTRY_VERIFY(video->presentedFrameCount() > count);
+    };
+    for (int seat : {1, 101}) {
+      const bool blue = seat == 101;
+      const QString name = blue ? "blue" : "red";
+      window.resize(blue ? 1280 : 1536, blue ? 720 : 960);
+      window.toggleSettingsPanel();
+      QTRY_VERIFY(settings->isVisible());
+      auto *tile = findVisualItem(root, blue ? "seatB1" : "seatR1");
+      QVERIFY(tile && tile->isVisible() && tile->isEnabled());
+      QVERIFY(QMetaObject::invokeMethod(tile, "clicked"));
+      QVERIFY(!deck->isVisible() && game->getCurrentRobotId() != seat);
+      QVERIFY(login->isEnabled());
+      if (!output.isEmpty()) {
+        QTest::qWait(205);
+        QVERIFY(settings->grabFramebuffer().save(QDir(output).filePath(name + "-seats.png")));
+      }
+      if (blue) {
+        QVariant picked;
+        QVERIFY(QMetaObject::invokeMethod(root, "selectRobotByShortcut", Q_RETURN_ARG(QVariant, picked),
+                                          Q_ARG(QVariant, QVariant(QStringLiteral("B1 - 重装")))));
+        QVERIFY(picked.toBool());
+        QVERIFY(QMetaObject::invokeMethod(root, "confirmRobotShortcutLogin"));
+      } else {
+        QVERIFY(QMetaObject::invokeMethod(login, "clicked"));
+      }
+      QCOMPARE(game->getCurrentRobotId(), seat);
+      QVERIFY(!settings->isVisible() && !tactical->isVisible());
+      QVERIFY(deck->isVisible() && entry->isVisible());
+      QCOMPARE(deck->rootObject()->property("blue").toBool(), blue);
+      QCOMPARE(entry->rootObject()->property("blue").toBool(), blue);
+      QCOMPARE(entry->rootObject()->property("form").toString(), QStringLiteral("形态待同步"));
+      QCOMPARE(link->status().value("seat").toInt(), seat);
+      QVERIFY(!link->status().value("requested").toBool());
+      robomaster::RobotStaticStatus status;
+      status.set_robot_id(seat);
+      status.set_connection_state(1);
+      status.set_max_health(600);
+      game->updateRobotStaticStatus(status);
+      robomaster::RobotDynamicStatus dynamic;
+      dynamic.set_current_health(blue ? 370 : 465);
+      game->updateRobotDynamicStatus(dynamic);
+      showFrame();
+      if (!output.isEmpty()) {
+        QTest::qWait(365);
+        capture(name + "-entry");
+      }
+      QTRY_VERIFY_WITH_TIMEOUT(!entry->isVisible(), 2500);
+      QVERIFY(deck->isVisible());
+      const auto bounds = [&](QWidget *widget) {
+        return QRect(widget->mapTo(&window, QPoint()), widget->size());
+      };
+      QVERIFY(window.rect().contains(bounds(deck)));
+      QVERIFY(!bounds(deck).intersects(bounds(vehicle)));
+      QVERIFY(!bounds(deck).intersects(bounds(map)));
+      auto *hint = window.findChild<QWidget *>("exchangeHint");
+      QVERIFY(hint && !hint->isVisible());
+      for (auto *widget : window.findChildren<QQuickWidget *>()) {
+        if (widget->source().path().endsWith("/DeployModePanel.qml") && widget->isVisible())
+          QVERIFY(!bounds(deck).intersects(bounds(widget)));
+      }
+      link->startLocalPreview();
+      QTcpSocket mock;
+      mock.connectToHost(QHostAddress::LocalHost, link->status().value("previewPort").toUInt());
+      QTRY_COMPARE(mock.state(), QAbstractSocket::ConnectedState);
+      using namespace RM::ControllerProtocol;
+      mock.write(encodeSample(Sample{1, false, {{-3100, 4100, 2700, 900, -1300, 7600}, 3200}}));
+      QTRY_VERIFY(deck->rootObject()->property("link").toMap().value("inputFresh").toBool());
+      QVERIFY(!link->status().value("requested").toBool());
+      showFrame();
+      capture(name + "-pilot");
+      link->closeLink();
+      QTest::keyClick(window.centralWidget(), Qt::Key_T, Qt::ControlModifier);
+      QTRY_VERIFY(tactical->isVisible() && !deck->isVisible());
+      QTest::keyClick(window.centralWidget(), Qt::Key_T, Qt::ControlModifier);
+      QTRY_VERIFY(!tactical->isVisible() && deck->isVisible());
+      if (!blue) {
+        QTest::keyClick(window.centralWidget(), Qt::Key_T, Qt::ControlModifier);
+        QTRY_VERIFY(!deck->isVisible() && !entry->isVisible());
+      }
+    }
+    QVERIFY(QMetaObject::invokeMethod(&window, "onSettingsLoginRequested",
+                                     Q_ARG(QString, QStringLiteral("B3 - 步兵"))));
+    QVERIFY(!entry->isVisible() && !deck->isVisible());
+    QVERIFY(QMetaObject::invokeMethod(&window, "onSettingsLoginRequested",
+                                     Q_ARG(QString, QStringLiteral("B1 - 重装"))));
+    QVERIFY(deck->isVisible());
+    QVERIFY(QMetaObject::invokeMethod(&window, "onSettingsLogoutRequested"));
+    QVERIFY(!entry->isVisible() && !deck->isVisible());
+    QVERIFY(QMetaObject::invokeMethod(&window, "onMatchProfileRequested", Q_ARG(int, 2)));
+    QVERIFY(QMetaObject::invokeMethod(&window, "onSettingsLoginRequested",
+                                     Q_ARG(QString, QStringLiteral("B1 - 重装"))));
+    QVERIFY(deck->isVisible());
+    QVERIFY(QMetaObject::invokeMethod(&window, "onMatchProfileRequested", Q_ARG(int, 3)));
+    QVERIFY(!entry->isVisible() && !deck->isVisible());
+    QVERIFY(root->property("activeRobotLabel").toString().isEmpty());
+  }
+
+  void testMissingStartupClipFallsBackToDashboard() {
+    const QByteArray original = qgetenv("RM_BOOT_VIDEO");
+    qputenv("RM_MATCH_PROFILE", "rmuc2027");
+    qputenv("RM_BOOT_VIDEO", ":/test/no-such-video.mp4");
+    const auto restore = qScopeGuard([&] {
+      qputenv("RM_MATCH_PROFILE", "legacy2026");
+      if (original.isNull())
+        qunsetenv("RM_BOOT_VIDEO");
+      else
+        qputenv("RM_BOOT_VIDEO", original);
+    });
+    RM::MainWindow window;
+    RM::StartupVideo startup(window);
+    startup.play();
+    QVERIFY(window.isVisible() && window.isFullScreen());
+    QVERIFY(!startup.isVisible());
+    QVERIFY(!startup.findChild<QMediaPlayer *>());
+    auto *screen = window.findChild<QQuickWidget *>("tacticalPageWidget");
+    QVERIFY(screen && screen->rootObject() && screen->isVisible());
+    QTRY_COMPARE(screen->rootObject()->property("startupEntranceProgress").toReal(), 1.0);
+  }
+
+  void testStartupHandoffKeepsOneVisibleWindow() {
+    if (qEnvironmentVariableIsEmpty("RM_BOOT_VIDEO"))
+      QSKIP("Set RM_BOOT_VIDEO to a local video for the playback smoke test.");
+    qputenv("RM_MATCH_PROFILE", "rmuc2027");
+    const auto restore = qScopeGuard([] { qputenv("RM_MATCH_PROFILE", "legacy2026"); });
+    RM::MainWindow window;
+    auto *screen = window.findChild<QQuickWidget *>("tacticalPageWidget");
+    QVERIFY(screen && screen->rootObject());
+    RM::StartupVideo startup(window);
+    startup.play();
+    QPointer<QMediaPlayer> player = startup.findChild<QMediaPlayer *>();
+    QVERIFY(player && player->videoSink());
+    bool ended = false;
+    bool hiddenDuringHandoff = false;
+    connect(player, &QMediaPlayer::mediaStatusChanged, &window, [&](QMediaPlayer::MediaStatus status) {
+      if (status == QMediaPlayer::EndOfMedia) {
+        ended = true;
+        hiddenDuringHandoff = !window.isVisible() || !startup.isVisible();
+      }
+    });
+    QTRY_VERIFY_WITH_TIMEOUT(player && player->duration() > 0 && player->videoSink()->videoFrame().isValid(), 6000);
+    QVERIFY(window.isFullScreen());
+    QCOMPARE(window.childAt(window.rect().center()), &startup);
+    const QString dir = qEnvironmentVariable("RM_DASHBOARD_SCREENSHOTS");
+    QList<QImage> samples;
+    auto capture = [&] {
+      if (!dir.isEmpty())
+        samples.append(window.grab().toImage());
+    };
+    player->setPosition(qMax<qint64>(0, player->duration() - 700));
+    QTest::qWait(200);
+    capture();
+    QTRY_VERIFY_WITH_TIMEOUT(ended, 5000);
+    QVERIFY(!hiddenDuringHandoff);
+    for (int frame = 1; frame <= 12; ++frame) {
+      QVERIFY(window.isVisible());
+      capture();
+      QTest::qWait(45);
+    }
+    QTRY_VERIFY(!startup.isVisible());
+    QTRY_COMPARE(screen->rootObject()->property("startupEntranceProgress").toReal(), 1.0);
+    QVERIFY(window.isFullScreen());
+    if (!dir.isEmpty()) {
+      capture();
+      QVERIFY(QDir().mkpath(dir));
+      for (int i = 0; i < samples.size(); ++i)
+        QVERIFY(samples.at(i).save(dir + QStringLiteral("/handoff-%1.png").arg(i, 2, 10, QChar('0'))));
+    }
+  }
+
+  void testStartupSkipDoesNotTriggerTheMapShortcut() {
+    const QString clip = qEnvironmentVariable("RM_BOOT_VIDEO");
+    if (clip.isEmpty())
+      QSKIP("Set RM_BOOT_VIDEO to a local video for the playback smoke test.");
+    qputenv("RM_MATCH_PROFILE", "rmuc2027");
+    const auto restoreProfile = qScopeGuard([] {
+      qputenv("RM_MATCH_PROFILE", "legacy2026");
+    });
+    RM::MainWindow window;
+    auto *screen = window.findChild<QQuickWidget *>("tacticalPageWidget");
+    QVERIFY(screen && screen->rootObject());
+    RM::StartupVideo startup(window);
+    startup.play();
+    QVERIFY(startup.isVisible());
+    QVERIFY(window.isVisible());
+    QCOMPARE(startup.window(), &window);
+    QCOMPARE(startup.geometry(), window.rect());
+    auto *player = startup.findChild<QMediaPlayer *>();
+    QVERIFY(player);
+    QVERIFY(player->audioOutput() == nullptr);
+
+    QTest::keyClick(&startup, Qt::Key_M);
+    QTRY_VERIFY(!startup.isVisible());
+    QVERIFY(window.isVisible());
+    QVERIFY(!window.tacticalLargeMapMode());
+    QVERIFY(screen->rootObject()->property("startupEntranceProgress").toReal() < 1.0);
+    QTRY_COMPARE(screen->rootObject()->property("startupEntranceProgress").toReal(), 1.0);
+
+    QTest::keyClick(window.centralWidget(), Qt::Key_M);
+    QVERIFY(window.tacticalLargeMapMode());
   }
   void test2027PilotPanelShortcuts() {
     qputenv("RM_START_VIEW", "video");

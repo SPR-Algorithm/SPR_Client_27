@@ -88,6 +88,31 @@ class ProtocolContractTest(unittest.TestCase):
             [(item.start, item.end) for item in buff.reserved_range],
         )
 
+    def test_2027_zero_and_omitted_fields(self):
+        for cls, field in (
+            (pb.RobotDynamicStatus, "current_health"),
+            (pb.RobotModuleStatus, "rfid"),
+            (pb.RobotRespawnStatus, "current_respawn_progress"),
+            (pb.GlobalLogisticsStatus, "remaining_economy"),
+            (pb.RobotPerformanceSelectionSync, "sentry_control"),
+            (pb.SentryCtrlResult, "result_code"),
+        ):
+            with self.subTest(message=cls.__name__):
+                message = cls()
+                self.assertFalse(message.HasField(field))
+                setattr(message, field, 0)
+                wire = message.SerializeToString()
+                self.assertTrue(cls.FromString(wire).HasField(field))
+
+    def test_2027_map_marker_wire(self):
+        wire = bytes.fromhex("0802180330013d0000803f4500000040")
+        for cls in (pb.MapClickInfo, pb.MapClickCmd):
+            with self.subTest(message=cls.__name__):
+                marker = cls.FromString(wire)
+                self.assertEqual((2, 3, 1), (marker.is_send_all, marker.mode, marker.type))
+                self.assertEqual((1.0, 2.0), (marker.map_x, marker.map_y))
+                self.assertEqual(wire, marker.SerializeToString())
+
     def test_cross_language_wire_golden_payloads(self):
         game_status = pb.GameStatus(
             current_round=0,

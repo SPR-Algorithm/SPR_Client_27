@@ -29,6 +29,24 @@ Item {
         : Math.max(145, Math.min(320, Math.round(width * 0.11 + 36)))
     readonly property int redRosterWidth: Math.max(174, Math.round(width * 0.148))
     readonly property int blueRosterWidth: Math.max(206, Math.round(width * 0.1815))
+
+    function phase(begin: real, end: real): real {
+        return root.pageRoot.startupPhase(begin, end)
+    }
+
+    readonly property real liveTextOpacity: phase(1650, 1900)
+    property real viewReveal: 1
+    onCameraPriorityChanged: mediaSwap.restart()
+    NumberAnimation {
+        id: mediaSwap
+        target: root
+        property: "viewReveal"
+        from: 0.65
+        to: 1
+        duration: 180
+        easing.type: Easing.OutCubic
+    }
+
     function eventRows(limit) {
         const events = []
         const territory = root.game?.territoryStatus
@@ -48,6 +66,7 @@ Item {
 
     DashboardBackdrop {
         anchors.fill: parent
+        assembly: root.phase(0, 360)
         redSurface: root.redSurface
         blueSurface: root.blueSurface
         Behavior on redSurface { ColorAnimation { duration: 320 } }
@@ -63,6 +82,9 @@ Item {
         redTeamName: root.pageRoot.redTeamName
         blueTeamName: root.pageRoot.blueTeamName
         compact: root.compact
+        opacity: root.phase(1070, 1370)
+        baseEntrance: root.phase(1330, 1605)
+        outpostEntrance: root.phase(1610, 1900)
     }
 
     RowLayout {
@@ -94,6 +116,7 @@ Item {
             Rectangle {
                 Layout.fillWidth: true
                 Layout.preferredHeight: root.sideFooterHeight
+                opacity: root.phase(1160, 1480)
                 color: Qt.tint("#1c2934", Qt.alpha(root.redSurface, 0.41))
                 border.color: Qt.tint("#586871", Qt.alpha(root.redAccent, 0.50))
                 DashboardTitleBar {
@@ -152,14 +175,11 @@ Item {
             Item { Layout.fillHeight: true; visible: !root.bases }
         }
 
-        Rectangle {
+        Item {
             id: center
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.minimumWidth: 0
-            color: "#7a0f1823"
-            radius: 3
-            border.color: "#89677681"
             readonly property int briefGap: root.compact ? 4 : 6
             readonly property int dartsHeight: root.bases ? (root.compact ? 40 : 47) : 0
             readonly property int briefMinimum: root.cameraPriority
@@ -170,6 +190,13 @@ Item {
             readonly property real mapHeight: Math.max(0, Math.min((width - 10) / aspect + 30,
                 height - briefMinimum - briefGap - 5))
 
+            Rectangle {
+                anchors.fill: parent
+                color: "#7a0f1823"
+                radius: 3
+                border.color: "#89677681"
+                opacity: root.phase(750, 1010)
+            }
             TacticalRadarMap {
                 id: map
                 objectName: "commandDashboardMap"
@@ -177,6 +204,10 @@ Item {
                     : root.cameraPriority ? sideMedia : center
                 width: parent.width
                 height: parent === center ? center.mapHeight : parent.height
+                shutterOpening: root.phase(405, 970)
+                opacity: root.phase(260, 405) * root.viewReveal
+                // Fade the closed plates as one surface. Per-child opacity leaks the field.
+                layer.enabled: opacity < 1 && opacity > 0
                 compactHeader: true
                 model: root.pageRoot.tacticalMapModel
                 allyStatusModel: root.pageRoot.allyRobotsForMap
@@ -194,6 +225,7 @@ Item {
                 color: "#18232d"
                 border.color: "#557280"
                 radius: 2
+                opacity: root.phase(1050, 1420) * root.viewReveal
 
                 DashboardTitleBar {
                     id: cameraHeader
@@ -225,6 +257,7 @@ Item {
                 width: parent.width - 10
                 height: center.dartsHeight
                 y: center.mapHeight + center.briefGap
+                opacity: root.phase(965, 1240)
                 color: "#61202b35"
                 border.color: "#538eabb0"
                 DartBar { anchors.fill: parent; anchors.margins: root.compact ? 2 : 4 }
@@ -238,6 +271,7 @@ Item {
                 height: Math.max(0, parent.height - y - 5)
                 color: "#94111c27"
                 border.color: "#59667684"
+                opacity: root.phase(770, 970)
                 RowLayout {
                     anchors.fill: parent
                     anchors.margins: 1
@@ -246,22 +280,55 @@ Item {
                         objectName: "commandBattlefieldTimeline"
                         Layout.preferredWidth: report.width * 0.36
                         Layout.fillHeight: true
+                        opacity: root.phase(810, 1080)
                     }
-                    Rectangle { Layout.preferredWidth: 1; Layout.fillHeight: true; color: "#53667684" }
+                    Rectangle {
+                        Layout.preferredWidth: 1
+                        Layout.fillHeight: true
+                        color: "#53667684"
+                        transform: Scale { yScale: root.phase(850, 1130) }
+                    }
                     ColumnLayout {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         spacing: 1
+                        opacity: root.phase(895, 1165)
                         Comparisons { Layout.fillWidth: true }
-                        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: "#6c738592" }
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 1
+                            color: "#6c738592"
+                            transform: Scale { xScale: root.phase(960, 1190) }
+                        }
                         CarStatus { Layout.fillWidth: true; Layout.fillHeight: true }
                     }
                 }
+                Rectangle {
+                    width: report.width * 0.36 * root.phase(780, 1010)
+                    height: 1
+                    color: "#c58b84"
+                    opacity: 0.65 * (1 - root.liveTextOpacity)
+                }
+                Rectangle {
+                    anchors.right: parent.right
+                    width: report.width * 0.64 * root.phase(880, 1140)
+                    height: 1
+                    color: "#91b7c9"
+                    opacity: 0.65 * (1 - root.liveTextOpacity)
+                }
             }
-            Rectangle { width: 12; height: 2; x: 0; y: 0; color: "#b5bfc1"; z: 2 }
-            Rectangle { width: 2; height: 12; x: 0; y: 0; color: "#b5bfc1"; z: 2 }
-            Rectangle { width: 12; height: 2; anchors.right: parent.right; anchors.bottom: parent.bottom; color: "#b5bfc1" }
-            Rectangle { width: 2; height: 12; anchors.right: parent.right; anchors.bottom: parent.bottom; color: "#b5bfc1" }
+            Rectangle { width: 12; height: 2; color: "#b5bfc1"; opacity: root.phase(230, 420); z: 2 }
+            Rectangle { width: 2; height: 12; color: "#b5bfc1"; opacity: root.phase(230, 420); z: 2 }
+            Rectangle {
+                width: 12; height: 2
+                anchors.right: parent.right; anchors.bottom: parent.bottom
+                color: "#b5bfc1"; opacity: root.phase(750, 1010)
+            }
+            Rectangle {
+                width: 2; height: 12
+                anchors.right: parent.right; anchors.bottom: parent.bottom
+                color: "#b5bfc1"; opacity: root.phase(750, 1010)
+            }
         }
 
         ColumnLayout {
@@ -281,6 +348,7 @@ Item {
                 id: sideMedia
                 Layout.fillWidth: true
                 Layout.preferredHeight: root.bases ? root.sideFooterHeight : root.sideFooterHeight + 52
+                opacity: root.phase(1030, 1300)
                 color: "#18232d"
                 border.color: "#557280"
                 radius: 2
@@ -291,8 +359,23 @@ Item {
     }
 
     ColumnLayout {
+        id: matchSummary
         objectName: "commandDashboardSummary"
         visible: root.summary
+        onVisibleChanged: {
+            if (visible)
+                summaryEntry.restart()
+        }
+        NumberAnimation {
+            id: summaryEntry
+            target: matchSummary
+            property: "opacity"
+            from: 0.52
+            to: 1
+            duration: 145
+            easing.type: Easing.OutCubic
+        }
+        transform: StartupSlide { distance: 18; progress: matchSummary.opacity }
         anchors.top: header.bottom
         anchors.topMargin: root.compact ? 8 : 15
         anchors.bottom: shortcuts.top
@@ -353,12 +436,14 @@ Item {
                 id: summaryMap
                 objectName: "commandSummaryMap"
                 visible: !root.bases
-                Layout.preferredWidth: Math.round(summaryDetails.width * 0.43)
+                Layout.fillWidth: true
+                Layout.preferredWidth: 43
                 Layout.fillHeight: true
             }
             GridLayout {
                 id: summaryReport
                 Layout.fillWidth: true
+                Layout.preferredWidth: 57
                 Layout.fillHeight: true
                 columns: root.bases ? 2 : 1
                 columnSpacing: 10
@@ -366,7 +451,7 @@ Item {
                 Rectangle {
                     Layout.fillWidth: true
                     Layout.fillHeight: root.bases
-                    Layout.preferredWidth: root.bases ? summaryReport.width * 0.62 : -1
+                    Layout.preferredWidth: 62
                     Layout.preferredHeight: root.compact ? 113 : 128
                     color: "#991b252b"
                     border.color: "#5f7079"
@@ -380,8 +465,8 @@ Item {
                     }
                 }
                 Rectangle {
-                    Layout.fillWidth: !root.bases
-                    Layout.preferredWidth: root.bases ? summaryReport.width * 0.38 - summaryReport.columnSpacing : -1
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 38
                     Layout.fillHeight: true
                     color: "#b416232c"
                     border.color: "#5f7079"
@@ -403,6 +488,7 @@ Item {
 
     Rectangle {
         id: shortcuts
+        opacity: root.liveTextOpacity
         anchors.bottom: parent.bottom
         width: parent.width
         height: root.compact ? 26 : 34
@@ -435,6 +521,12 @@ Item {
         }
     }
 
+    component StartupSlide: Translate {
+        required property real distance
+        required property real progress
+        x: distance * (1 - progress)
+    }
+
     component KeyTip: Row {
         id: hint
         property string keyText
@@ -465,6 +557,7 @@ Item {
         border.color: Qt.tint("#536873", Qt.alpha(accent, 0.61))
         radius: 2
         clip: true
+        opacity: root.phase(795, 1020)
         Behavior on color { ColorAnimation { duration: 320 } }
 
         DashboardTitleBar {
@@ -490,13 +583,22 @@ Item {
                 Item {
                     required property int index
                     id: slot
+                    readonly property int startTime: 990 + Math.min(index, 5) * 69
+                    readonly property real entrance: root.phase(startTime, startTime + 280)
                     width: slots.width
                     height: slots.cardHeight
+                    transform: StartupSlide {
+                        distance: (roster.blue ? 1 : -1) * (slots.width + 8)
+                        progress: slot.entrance
+                    }
                     DashboardRobotCard {
                         anchors.fill: parent
                         robot: roster.robots[slot.index] ?? ({})
                         blue: roster.blue
                         sideSurface: roster.surface
+                        surfaceOpacity: root.phase(slot.startTime + 65, slot.startTime + 240)
+                        portraitOpacity: root.phase(slot.startTime + 165, slot.startTime + 385)
+                        textOpacity: root.liveTextOpacity
                     }
                     Rectangle {
                         visible: slot.index > 0
@@ -607,6 +709,7 @@ Item {
         spacing: 2
         RowLayout {
             Layout.fillWidth: true
+            opacity: root.liveTextOpacity
             Text { Layout.fillWidth: true; text: Format.number(comparison.red); color: root.redAccent; font.bold: true; font.family: "Bahnschrift"; font.pixelSize: 14 }
             Text { text: comparison.label; color: "#e7f0f8"; font.pixelSize: 12; font.weight: Font.DemiBold }
             Text {
@@ -621,10 +724,12 @@ Item {
         }
         Canvas {
             id: bar
+            readonly property real assembly: root.phase(1015, 1325)
             Layout.fillWidth: true
             Layout.preferredHeight: Math.max(8, Math.min(13, Math.round(root.height * .01)))
             onWidthChanged: requestPaint()
             onHeightChanged: requestPaint()
+            onAssemblyChanged: requestPaint()
             Connections {
                 target: comparison
                 function onRedChanged() { bar.requestPaint() }
@@ -635,6 +740,13 @@ Item {
                 const total = Number(comparison.red) + Number(comparison.blue)
                 ctx.clearRect(0, 0, width, height)
                 ctx.save()
+                if (assembly < 1) {
+                    const span = width * assembly / 2
+                    ctx.beginPath()
+                    ctx.rect(0, 0, span, height)
+                    ctx.rect(width - span, 0, span, height)
+                    ctx.clip()
+                }
                 ctx.beginPath()
                 ctx.moveTo(6, 0)
                 ctx.lineTo(width, 0)
@@ -686,13 +798,44 @@ Item {
         readonly property int rowHeight: root.compact ? 17 : 21
         readonly property int capacity: Math.max(0, Math.floor((height - (expanded ? 5 : 27)) / rowHeight))
         readonly property var entries: root.eventRows(capacity)
+        // Key the pulse to a new event, not a changing clock or a refresh of the model.
+        readonly property string newest: {
+            const item = root.pageRoot.dataSource.keyEvents?.[0]
+            return item ? item.time + "|" + item.text : ""
+        }
+        onNewestChanged: {
+            if (newest && visible && root.liveTextOpacity === 1)
+                eventPulse.restart()
+        }
         clip: true
         Rectangle {
-            visible: !timeline.expanded && timeline.entries.length > 0
+            readonly property int eventIndex: timeline.entries.findIndex(
+                item => item.time + "|" + item.text === timeline.newest)
+            x: 9
+            y: (timeline.expanded ? 3 : 25) + eventIndex * timeline.rowHeight
+            width: parent.width - 18
+            height: timeline.rowHeight
+            visible: eventPulse.running && eventIndex >= 0
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0; color: "#6088bacb" }
+                GradientStop { position: 1; color: "#0088bacb" }
+            }
+            NumberAnimation on opacity {
+                id: eventPulse
+                running: false
+                from: 1; to: 0
+                duration: 560
+                easing.type: Easing.OutCubic
+            }
+        }
+        Rectangle {
+            visible: !timeline.expanded && height > 0
             x: 12
             y: 25
             width: 1
-            height: timeline.rowHeight * timeline.entries.length
+            height: timeline.rowHeight * (timeline.entries.length || 2) * root.phase(1015, 1310)
+            opacity: timeline.entries.length > 0 ? 1 : 0.65 * (1 - root.liveTextOpacity)
             color: "#728791"
         }
         Column {
@@ -700,6 +843,7 @@ Item {
             width: parent.width - 18
             Row {
                 visible: !timeline.expanded
+                opacity: root.liveTextOpacity
                 height: 22
                 spacing: 5
                 DashboardGlyph { kind: "event"; anchors.verticalCenter: parent.verticalCenter }
@@ -712,6 +856,7 @@ Item {
                     required property var modelData
                     width: parent.width
                     height: timeline.rowHeight
+                    opacity: root.liveTextOpacity
                     Rectangle {
                         visible: timeline.expanded
                         anchors.bottom: parent.bottom
@@ -748,6 +893,7 @@ Item {
             }
             Text {
                 visible: timeline.entries.length === 0
+                opacity: root.liveTextOpacity
                 text: "暂无战场事件"
                 color: "#9ab0c1"
                 font.pixelSize: 11
@@ -760,6 +906,8 @@ Item {
         color: "#52263341"
         readonly property var chips: {
             const items = (root.dashboard.injury || []).map(item => ({label: item.label, value: item.value, color: "#ffa995"}))
+            if (root.dashboard.sentryControl !== undefined)
+                items.push({label: "哨兵", value: root.dashboard.sentryControl === 0 ? "自动" : "半自动", color: "#9ce4ca"})
             if (root.dashboard.economyDelta) {
                 const delta = root.dashboard.economyDelta
                 items.push({label: "己方金币", value: (delta > 0 ? "+" : "") + delta, color: "#f7d19f"})
@@ -774,6 +922,7 @@ Item {
             anchors.fill: parent
             anchors.margins: 7
             anchors.topMargin: 4
+            opacity: root.liveTextOpacity
             spacing: 3
             Row {
                 spacing: 7

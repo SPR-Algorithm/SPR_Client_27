@@ -81,6 +81,7 @@
 #include "../widgets/AROverlayWidget.h"
 #endif
 #include "MainWindow.h"
+#include "../network/ControllerLink.h"
 #include <QFontDatabase>
 #include <QQmlContext>
 #include <QQuickItem>
@@ -637,7 +638,28 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
   });
 }
 
-MainWindow::~MainWindow() { resetKeyboardMouseControlState(true); }
+MainWindow::~MainWindow() {
+  if (m_controllerLink)
+    m_controllerLink->closeLink();
+  resetKeyboardMouseControlState(true);
+}
+
+void MainWindow::showAfterStartup() {
+  if (m_tacticalMode && !m_tacticalLargeMapMode && m_qmlTacticalPage) {
+    if (auto *page = m_qmlTacticalPage->rootObject()) {
+      QMetaObject::invokeMethod(page, "playStartupEntrance");
+    }
+  }
+  if (!isVisible()) {
+    showFullScreen();
+    activateWindow();
+  }
+}
+
+void MainWindow::closeSettingsPanel() {
+  if (m_qmlSettingsPanel && m_qmlSettingsPanel->isVisible())
+    toggleSettingsPanel();
+}
 
 void MainWindow::toggleSettingsPanel() {
   qInfo() << "[tactical-login] toggleSettingsPanel"
@@ -683,6 +705,7 @@ void MainWindow::initializeCore() {
 
   // 初始化网络管理器
   m_networkManager = new NetworkManager(m_gameData, this);
+  m_controllerLink = new ControllerLink(*m_gameData, *m_networkManager, this);
 
 #ifdef RM_HAS_MQTT
   m_mqttReconnectTimer = new QTimer(this);
@@ -908,7 +931,7 @@ void MainWindow::setupConnections() {
   });
   connect(m_gameData, &GameData::myRobotUpdated, this, [this]() {
     updateCurrentRobotPanel();
-    updateExchangeHintText(m_exchangeQmlSource);
+    updateExchangeHintText(m_selectedRobotTypeFromSettings);
     syncSettingsPanelState();
   });
   connect(m_gameData, &GameData::gameResultReceived, this,
@@ -2770,17 +2793,39 @@ void MainWindow::createCenterArea() {
                           Qt::AlignRight | Qt::AlignBottom);
 
   auto *pilotHint = new QLabel(QStringLiteral("Ctrl+T 指挥屏  ·  Tab 战况  ·  M 地图"), m_centerArea);
+  m_pilotHint = pilotHint;
   pilotHint->setObjectName(QStringLiteral("pilotViewShortcuts"));
   pilotHint->setAttribute(Qt::WA_TransparentForMouseEvents);
   pilotHint->setStyleSheet(QStringLiteral(
       "background: rgba(21, 34, 44, 216); color: #d2e6f1;"
       "border: 1px solid #688493; padding: 3px 10px; font-size: 11px;"));
   centerLayout->addWidget(pilotHint, 2, 1, Qt::AlignHCenter | Qt::AlignBottom);
-  const auto updatePilotHint = [this, pilotHint]() {
-    pilotHint->setVisible(m_gameData->uses2027Protocol());
-  };
-  connect(m_gameData, &GameData::matchProfileChanged, pilotHint, updatePilotHint);
-  updatePilotHint();
+  m_heavyDeck = new QQuickWidget(m_centerArea);
+  m_heavyDeck->setObjectName(QStringLiteral("heavyPilotDeck"));
+  m_heavyDeck->setAttribute(Qt::WA_TransparentForMouseEvents);
+  m_heavyDeck->setResizeMode(QQuickWidget::SizeRootObjectToView);
+  makeQQuickWidgetTransparent(m_heavyDeck);
+  m_heavyDeck->setSource(QUrl("qrc:/qml/Tactical/HeavyPilotDeck.qml"));
+  if (auto *deck = m_heavyDeck->rootObject()) {
+    deck->setProperty("controller", QVariant::fromValue(m_controllerLink));
+    deck->setProperty("game", QVariant::fromValue(m_gameData));
+    deck->setProperty("analyzer", QVariant::fromValue(m_tacticalAnalyzer));
+  }
+  centerLayout->addWidget(m_heavyDeck, 2, 1, Qt::AlignHCenter | Qt::AlignBottom);
+
+  m_heavyEntry = new QQuickWidget(m_centralWidget);
+  m_heavyEntry->setObjectName(QStringLiteral("heavyPilotEntry"));
+  m_heavyEntry->setAttribute(Qt::WA_TransparentForMouseEvents);
+  m_heavyEntry->setResizeMode(QQuickWidget::SizeRootObjectToView);
+  makeQQuickWidgetTransparent(m_heavyEntry);
+  m_heavyEntry->setSource(QUrl("qrc:/qml/Tactical/HeavyPilotEntry.qml"));
+  m_heavyEntry->hide();
+  if (auto *entry = m_heavyEntry->rootObject())
+    connect(entry, SIGNAL(finished()), m_heavyEntry, SLOT(hide()));
+  connect(m_gameData, &GameData::matchProfileChanged, this, [this] {
+    syncHeavyPilot();
+  });
+  syncHeavyPilot();
 
   m_miniMap->show();
 
@@ -2977,7 +3022,7 @@ void MainWindow::createCenterArea() {
   m_exchangeHintBox->show();
   m_exchangeHintBox->stackUnder(m_exchangeHint);
   m_hKeyHint->raise();
-  updateExchangeHintText(m_exchangeQmlSource);
+  updateExchangeHintText(m_selectedRobotTypeFromSettings);
 
   // 常驻 K/L 部署状态提示（按键逻辑在 QML 内实现）
   if (!m_qmlDeployModePanel) {
@@ -3946,6 +3991,24 @@ void MainWindow::updateExchangeHintText(const QString &robotType) {
   bool isSpecialRobot = isEngineer || isAerial;
   const bool canOpenRemoteExchange = canOpenRemoteExchangePanel();
 
+  // Keep the exchange hint in the heavy deck footer, clear of the joint readouts.
+  if (m_heavyDeck && !m_heavyDeck->isHidden() && m_heavyDeck->rootObject() &&
+      m_gameData && m_gameData->getCurrentRobotId() % 100 == 1) {
+    if (m_qmlExchangePanel) {
+      if (!canOpenRemoteExchange)
+        m_qmlExchangePanel->hide();
+      m_qmlExchangePanel->setEnabled(canOpenRemoteExchange);
+    }
+    m_heavyDeck->rootObject()->setProperty("exchangeAvailable", canOpenRemoteExchange);
+    m_exchangeHint->hide();
+    if (m_hKeyHint)
+      m_hKeyHint->hide();
+    if (m_exchangeHintBox)
+      m_exchangeHintBox->hide();
+    updateDeployModePanelGeometry();
+    return;
+  }
+
   // V1.3.0 RobotDynamicStatus 已直接上报 can_remote_heal / can_remote_ammo。
   // 脱战只保留在协议侧或缺失数据时作为保护，不再由 UI 自行推导远程兑换许可。
   if (!isSpecialRobot && !canOpenRemoteExchange) {
@@ -4380,6 +4443,39 @@ void MainWindow::refreshHeroVideoStream() {
   qInfo() << "[herovideo] MainWindow: hero video stream manually refreshed";
 }
 
+void MainWindow::syncHeavyPilot(bool enter) {
+  if (!m_heavyDeck || !m_heavyEntry || !m_gameData)
+    return;
+  const int id = m_gameData->getCurrentRobotId();
+  const auto profile = m_gameData->matchProfile();
+  const bool heavy = m_exchangeHintLoginActive && !m_tacticalMode &&
+      (profile == MatchProfile::Rmuc2027 || profile == MatchProfile::Rmul3v3) &&
+      (id == 1 || id == 101) && m_heavyDeck->rootObject();
+  m_pilotHint->setVisible(!heavy && m_gameData->uses2027Protocol());
+  m_heavyDeck->setVisible(heavy);
+  if (auto *deck = m_heavyDeck->rootObject())
+    deck->setProperty("active", heavy);
+  if (m_leftBottomPanel && m_leftBottomPanel->rootObject())
+    m_leftBottomPanel->rootObject()->setProperty("heavyPilot", heavy);
+  if (!heavy) {
+    if (m_heavyEntry->rootObject() && !m_heavyEntry->isHidden())
+      QMetaObject::invokeMethod(m_heavyEntry->rootObject(), "cancel");
+    m_heavyEntry->hide();
+    return;
+  }
+  updateExchangeHintText(m_selectedRobotTypeFromSettings);
+  if (!enter || !m_heavyEntry->rootObject())
+    return;
+  auto *entry = m_heavyEntry->rootObject();
+  entry->setProperty("blue", id == 101);
+  entry->setProperty("deck", QVariant::fromValue(m_heavyDeck->rootObject()));
+  m_heavyEntry->show();
+  m_heavyEntry->raise();
+  QMetaObject::invokeMethod(entry, "play");
+  QMetaObject::invokeMethod(m_heavyDeck->rootObject(), "play");
+  scheduleOverlayLayerRestack();
+}
+
 void MainWindow::applyTacticalMode(bool enabled) {
   // 大地图只属于战术页视图状态；退出前先清除，保证飞镖命中和手动切换后
   // 都能恢复常规战术界面。
@@ -4413,6 +4509,7 @@ void MainWindow::applyTacticalMode(bool enabled) {
   }
 
   m_tacticalMode = enabled;
+  syncHeavyPilot(!enabled);
   setVisibleIfNeeded(m_qmlCentralAimingHUD, !m_tacticalMode);
 
   // KeyboardMouseControl 只服务操作界面；切换 Ctrl+T 时立即清除按住状态，
@@ -4797,7 +4894,14 @@ void MainWindow::updateDeployModePanelGeometry() {
   }
 
   panelY = qMax(4, panelY);
-  m_qmlDeployModePanel->move(panelX, panelY);
+  if (m_heavyDeck && !m_heavyDeck->isHidden() && m_rightBottomContainer) {
+    const int right = qRound(16 * scale);
+    m_qmlDeployModePanel->move(width() - panelSize.width() - right,
+                              height() - m_rightBottomContainer->sizeHint().height()
+                                  - panelSize.height() - right);
+  } else {
+    m_qmlDeployModePanel->move(panelX, panelY);
+  }
   ensureOverlayRaisedIfActive();
 }
 
@@ -5880,9 +5984,15 @@ void MainWindow::updatePopupResolutionScaling() {
 void MainWindow::applyPanelResolutionScaling() {
   const double scale = getPanelScaleFactor();
 
-  if (m_qmlSettingsPanel) {
-    m_qmlSettingsPanel->setFixedSize(getScaledPanelSize(1280, 450));
-    setQmlRootScale(m_qmlSettingsPanel, scale);
+  if (m_qmlSettingsPanel && m_qmlSettingsPanel->rootObject()) {
+    const auto *settings = m_qmlSettingsPanel->rootObject();
+    // The settings window must fit the current client, even on a high-DPI
+    // screen with the client in a smaller, restored window.
+    const qreal factor = std::min({scale, width() * 0.97 / settings->width(),
+                                  height() * 0.95 / settings->height()});
+    m_qmlSettingsPanel->setFixedSize(qRound(settings->width() * factor),
+                                     qRound(settings->height() * factor));
+    setQmlRootScale(m_qmlSettingsPanel, factor);
   }
 
   if (m_qmlTabPanel) {
@@ -5908,6 +6018,15 @@ void MainWindow::applyPanelResolutionScaling() {
     const QSize leftBottomSize = getScaledPanelSize(currentSeason ? 520 : 460, 200);
     m_leftBottomPanel->setFixedSize(leftBottomSize);
     setQmlRootScale(m_leftBottomPanel, scale);
+  }
+
+  if (m_heavyDeck && m_heavyEntry) {
+    const double unit = std::min({scale, width() / 1530.0, height() / 870.0});
+    m_heavyDeck->setFixedSize(qRound(508 * unit), qRound(200 * unit));
+    const int entryWidth = qRound(850 * unit);
+    m_heavyEntry->setGeometry((m_centralWidget->width() - entryWidth) / 2,
+                              qRound(m_centralWidget->height() * .215),
+                              entryWidth, qRound(160 * unit));
   }
 
   if (m_miniMap) {
@@ -5963,7 +6082,7 @@ void MainWindow::applyPanelResolutionScaling() {
   }
   updateHeroVideoWidgetGeometry();
 
-  updateExchangeHintText(m_exchangeQmlSource);
+  updateExchangeHintText(m_selectedRobotTypeFromSettings);
 }
 
 // 设置按键面板
@@ -6001,6 +6120,8 @@ void MainWindow::setupKeyPanels() {
   }
   m_qmlSettingsPanel->setSource(QUrl("qrc:/qml/SettingsPanel.qml"));
   m_settingsPanelRoot = m_qmlSettingsPanel->rootObject();
+  if (m_settingsPanelRoot)
+    m_settingsPanelRoot->setProperty("controllerLink", QVariant::fromValue(m_controllerLink));
 
   m_qmlTabPanel = new QQuickWidget(this);
   m_qmlTabPanel->setResizeMode(QQuickWidget::SizeViewToRootObject);
@@ -6029,6 +6150,7 @@ void MainWindow::setupKeyPanels() {
               SLOT(onSettingsLoginRequested(QString)));
       connect(root, SIGNAL(logoutRequested()), this,
               SLOT(onSettingsLogoutRequested()));
+      connect(root, SIGNAL(closed()), this, SLOT(closeSettingsPanel()));
       syncSettingsPanelState();
     }
   }
@@ -6587,7 +6709,8 @@ bool MainWindow::shouldCaptureSettingsPanelShortcut(QKeyEvent *event) const {
   }
 
   const bool panelActive =
-      isActiveWindow() && isQuickPanelEffectivelyVisible(m_qmlSettingsPanel);
+      isActiveWindow() && isQuickPanelEffectivelyVisible(m_qmlSettingsPanel) &&
+      !rootObj->property("controllerSetupVisible").toBool();
   return RM::InputHotkeyPolicy::shouldCaptureSettingsPanelShortcut(
       event, panelActive,
       rootObj->property("robotShortcutPending").toBool());
@@ -7704,7 +7827,7 @@ void MainWindow::keyPressEvent(QKeyEvent *event) {
         safeQuickHide(m_qmlExchangePanel);
         m_qmlExchangePanel->setEnabled(false);
       }
-      updateExchangeHintText(m_exchangeQmlSource);
+      updateExchangeHintText(m_selectedRobotTypeFromSettings);
       QToolTip::showText(mapToGlobal(QPoint(width() / 2, height() - 38)),
                          tr("裁判系统当前未开放远程兑换"), this, {}, 2500);
       break;
@@ -8192,6 +8315,8 @@ void MainWindow::onMatchProfileRequested(int index) {
       || index == m_gameData->matchProfileIndex())
     return;
 
+  m_controllerLink->setSeatLoggedIn(false);
+  m_exchangeHintLoginActive = false;
   resetKeyboardMouseControlState(true);
 #ifdef RM_HAS_MQTT
   cancelScheduledMqttReconnect();
@@ -8226,7 +8351,17 @@ void MainWindow::onSettingsLoginRequested(const QString &robotType) {
 #ifdef RM_HAS_MQTT
   restartMqttForRobotType(robotType);
 #endif
+  m_controllerLink->setSeatLoggedIn(true);
   updateExchangeHintText(robotType);
+  if (m_gameData && m_gameData->uses2027Protocol() && (robotId == 1 || robotId == 101)) {
+    closeSettingsPanel();
+    if (m_tacticalMode)
+      applyTacticalMode(false);
+    else
+      syncHeavyPilot(true);
+  } else {
+    syncHeavyPilot();
+  }
 }
 
 void MainWindow::onCommonCommandRequested(int commandType, int param) {
@@ -8247,8 +8382,10 @@ void MainWindow::onCommonCommandRequested(int commandType, int param) {
 }
 
 void MainWindow::onSettingsLogoutRequested() {
+  m_controllerLink->setSeatLoggedIn(false);
   resetKeyboardMouseControlState(true);
   m_exchangeHintLoginActive = false;
+  syncHeavyPilot();
   cancelScheduledMqttReconnect();
   qDebug() << "Settings requested logout current robot";
   if (m_qmlExchangePanel) {

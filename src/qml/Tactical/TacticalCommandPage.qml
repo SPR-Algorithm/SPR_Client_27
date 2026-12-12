@@ -143,6 +143,31 @@ Rectangle {
     readonly property bool commandDashboardActive: Boolean(root.gameDataContext?.uses2027Protocol)
         && (root.commandSummaryMode || !root.largeMapMode)
     property bool commandSummaryMode: false
+    property real startupEntranceProgress: 1
+    readonly property int startupEntranceDuration: 1930
+
+    function playStartupEntrance() {
+        if (!root.commandDashboardActive)
+            return
+        root.startupEntranceProgress = 0
+        startupEntrance.restart()
+    }
+
+    function startupPhase(begin: real, end: real): real {
+        const progress = Math.min(1, Math.max(0,
+            (root.startupEntranceProgress * root.startupEntranceDuration - begin) / (end - begin)))
+        return progress * progress * (3 - 2 * progress)
+    }
+
+    NumberAnimation {
+        id: startupEntrance
+        target: root
+        property: "startupEntranceProgress"
+        from: 0
+        to: 1
+        duration: root.startupEntranceDuration
+    }
+
     // 参考画布按 1920x1080 设计。横纵缩放分别计算，避免超宽屏或高分屏拉伸 HUD。
     readonly property real topHudScaleX: width / 1920
     readonly property real topHudScaleY: height / 1080

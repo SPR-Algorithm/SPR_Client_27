@@ -26,6 +26,7 @@ Rectangle {
     property bool threadedCanvasRendering: false
     property bool largeView: false
     property bool compactHeader: false
+    property real shutterOpening: 1
     property int radarAgeMs: root.model.radarAgeMs ?? -1
     readonly property bool awaitingRadar: root.radarAgeMs < 0 || root.radarAgeMs >= 99999
     readonly property string radarStatus: root.pageRoot && root.pageRoot.linkHealth
@@ -376,6 +377,111 @@ Rectangle {
             fillMode: Image.PreserveAspectFit
             smooth: true
             rotation: root.currentSeason && root.viewMirrored ? 180 : 0
+        }
+
+        Loader {
+            anchors.fill: parent
+            z: 100
+            active: root.shutterOpening < 1
+            sourceComponent: ShutterPair {}
+        }
+
+        component ShutterPair: Item {
+            id: shutters
+            clip: true
+
+            // Seam points use the same normalized image coordinates as the field artwork.
+            // RMUC: fortress bevels, highland entrances, and the central mechanism's axis.
+            // 3V3: the raised platform edges. 1V1: the two angled walls.
+            readonly property var seam: {
+                let points
+                if (root.fieldWidth === 12)
+                    points = [[0, .625], [.373, .625], [.373, .5], [.626, .5], [.626, .374], [1, .374]]
+                else if (root.fieldWidth === 5)
+                    points = [[0, .522], [.265, .522], [.377, .411], [.414, .411],
+                        [.586, .548], [.622, .548], [.735, .434], [1, .434]]
+                else
+                    points = [[0, .5], [.189, .5], [.211, .578], [.258, .578], [.280, .5],
+                        [.297, .5], [.328, .564], [.428, .564], [.462, .572],
+                        [.538, .428], [.572, .436], [.672, .436], [.703, .5], [.720, .5],
+                        [.742, .422], [.789, .422], [.811, .5], [1, .5]]
+                return root.currentSeason && root.viewMirrored
+                    ? points.reverse().map(point => [1 - point[0], 1 - point[1]])
+                    : points
+            }
+            readonly property real topExtent: Math.max(...seam.map(point => point[1])) * height
+            readonly property real bottomStart: Math.min(...seam.map(point => point[1])) * height
+
+            Repeater {
+                model: 2
+                Canvas {
+                    id: shutter
+                    required property int index
+                    readonly property bool upper: index === 0
+                    readonly property color accent: upper !== root.viewMirrored ? "#e69a8c" : "#86b8d9"
+                    readonly property real originY: upper ? 0 : Math.floor(shutters.bottomStart)
+                    width: shutters.width
+                    height: upper ? Math.ceil(shutters.topExtent) : shutters.height - originY
+                    y: originY + (upper ? -1 : 1) * height * root.shutterOpening
+                    onWidthChanged: requestPaint()
+                    onHeightChanged: requestPaint()
+                    onOriginYChanged: requestPaint()
+
+                    Connections {
+                        target: shutters
+                        function onSeamChanged() { shutter.requestPaint() }
+                        function onHeightChanged() { shutter.requestPaint() }
+                    }
+
+                    function traceSeam(ctx, inset) {
+                        const offset = (upper ? -1 : 1) * inset - originY
+                        const points = shutters.seam
+                        ctx.beginPath()
+                        ctx.moveTo(0, points[0][1] * shutters.height + offset)
+                        for (let i = 1; i < points.length; ++i) {
+                            ctx.lineTo(points[i][0] * width, points[i][1] * shutters.height + offset)
+                        }
+                    }
+
+                    onPaint: {
+                        const ctx = getContext("2d")
+                        const edge = upper ? 0 : height
+                        const inner = upper ? height : 0
+                        ctx.clearRect(0, 0, width, height)
+                        ctx.save()
+                        traceSeam(ctx, 0)
+                        ctx.lineTo(width, edge)
+                        ctx.lineTo(0, edge)
+                        ctx.closePath()
+                        ctx.clip()
+
+                        const gradient = ctx.createLinearGradient(0, edge, 0, inner)
+                        gradient.addColorStop(0, "#15222d")
+                        gradient.addColorStop(.65, "#2e424f")
+                        gradient.addColorStop(1, "#15222d")
+                        ctx.fillStyle = gradient
+                        ctx.fillRect(0, 0, width, height)
+
+                        traceSeam(ctx, Math.min(26, height * .17))
+                        ctx.lineTo(width, edge)
+                        ctx.lineTo(0, edge)
+                        ctx.closePath()
+                        ctx.fillStyle = "#54283b48"
+                        ctx.fill()
+                        ctx.strokeStyle = "#607483"
+                        ctx.lineWidth = 1
+                        ctx.stroke()
+
+                        traceSeam(ctx, 4)
+                        ctx.strokeStyle = shutter.accent
+                        ctx.stroke()
+                        traceSeam(ctx, 1)
+                        ctx.strokeStyle = "#718797"
+                        ctx.stroke()
+                        ctx.restore()
+                    }
+                }
+            }
         }
 
         HUD.ArenaStartZones {

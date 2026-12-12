@@ -50,6 +50,9 @@ popd
 :launch
 echo Opening the SPR client.
 set "PATH=%TOOLCHAIN%\bin;%PATH%"
+if not defined RM_BOOT_VIDEO if exist "%~dp0..\..\..\resources\videos\boot.mp4" (
+  set "RM_BOOT_VIDEO=%~dp0..\..\..\resources\videos\boot.mp4"
+)
 pushd "%~dp0..\..\..\build\windows-ucrt64" || goto failed
 if not exist "RoboMasterClient2025.exe" goto failed_in_dir
 start "" ".\RoboMasterClient2025.exe"

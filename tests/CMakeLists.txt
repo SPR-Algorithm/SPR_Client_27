@@ -31,6 +31,10 @@ add_executable(test_game_data unit/test_game_data.cpp)
 target_link_libraries(test_game_data PRIVATE Qt6::Core Qt6::Test RoboMasterClientLib)
 rm26_add_qt_test(TestGameData test_game_data)
 
+add_executable(test_controller_link unit/test_controller_link.cpp)
+target_link_libraries(test_controller_link PRIVATE Qt6::Test RoboMasterClientLib)
+rm26_add_qt_test(TestControllerLink test_controller_link)
+
 # 血条组件测试
 add_executable(test_health_bar unit/test_health_bar.cpp)
 target_link_libraries(test_health_bar PRIVATE Qt6::Core Qt6::Widgets Qt6::Test RoboMasterClientLib)
@@ -98,7 +102,8 @@ endforeach()
 
 # 主窗口快捷键路由与战术状态重置集成测试
 add_executable(test_mainwindow_tactical_hotkey_integration
-    unit/test_mainwindow_tactical_hotkey_integration.cpp)
+    unit/test_mainwindow_tactical_hotkey_integration.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/StartupVideo.cpp)
 target_link_libraries(test_mainwindow_tactical_hotkey_integration PRIVATE
     Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test RoboMasterClientLib)
 rm26_add_qt_test(TestMainWindowTacticalHotkeyIntegration
