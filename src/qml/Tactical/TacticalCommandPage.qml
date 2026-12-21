@@ -81,6 +81,7 @@ Rectangle {
     // 工业相机帧独立于 100 ms 战术快照刷新；仅在指挥屏显示时启用，
     // 避免隐藏页面仍持续拉取 image provider。
     property bool cameraRefreshEnabled: false
+    onCameraRefreshEnabledChanged: if (!cameraRefreshEnabled) cancelSeatArrival()
     property bool heroCameraGridVisible: false
     property real heroCameraFps: 0
     property real heroCameraLastRevision: 0
@@ -650,7 +651,19 @@ Rectangle {
 
     }
 
+    function playSeatArrival(seat) {
+        const dashboard = commandDashboard.item as CommandDashboard
+        if (dashboard)
+            dashboard.arrive(seat)
+    }
+    function cancelSeatArrival() {
+        const dashboard = commandDashboard.item as CommandDashboard
+        if (dashboard)
+            dashboard.cancelArrival()
+    }
+
     Loader {
+        id: commandDashboard
         objectName: "commandDashboardLoader"
         anchors.fill: parent
         active: root.commandDashboardActive

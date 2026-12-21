@@ -144,6 +144,9 @@ QVariantMap tacticalMetric(const QString &key,
 
 TacticalAnalyzer::TacticalAnalyzer(GameData *gameData, QObject *parent)
     : QObject(parent), m_gameData(gameData) {
+    connect(this, &TacticalAnalyzer::snapshotUpdated, this, &TacticalAnalyzer::dashboardDataChanged);
+    if (m_gameData)
+        connect(m_gameData, &GameData::autoAimStateChanged, this, &TacticalAnalyzer::dashboardDataChanged);
     QObject::connect(&m_timer, &QTimer::timeout, this, &TacticalAnalyzer::analyze);
 }
 

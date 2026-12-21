@@ -30,6 +30,23 @@ Item {
     readonly property int redRosterWidth: Math.max(174, Math.round(width * 0.148))
     readonly property int blueRosterWidth: Math.max(206, Math.round(width * 0.1815))
 
+    function arrive(seat) {
+        arrival.seatId = seat
+        arrival.play()
+    }
+    function cancelArrival() { if (arrival) arrival.cancel() }
+    onVisibleChanged: if (!visible) cancelArrival()
+    onSummaryChanged: if (summary) cancelArrival()
+    onProfileNameChanged: cancelArrival()
+
+    HeavyPilotEntry {
+        id: arrival
+        objectName: "dashboardSeatArrival"
+        anchors.fill: parent
+        z: 12
+        readonly property Item destination: (blue ? blueRoster : redRoster).slotFor(seatId)
+    }
+
     function phase(begin: real, end: real): real {
         return root.pageRoot.startupPhase(begin, end)
     }
@@ -107,6 +124,7 @@ Item {
             Layout.fillHeight: true
             spacing: root.compact ? 6 : 9
             Roster {
+                id: redRoster
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 Layout.maximumHeight: root.bases ? Number.POSITIVE_INFINITY : 26 + robots.length * 112
@@ -338,6 +356,7 @@ Item {
             Layout.fillHeight: true
             spacing: root.compact ? 6 : 9
             Roster {
+                id: blueRoster
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 Layout.maximumHeight: root.bases ? Number.POSITIVE_INFINITY : 26 + robots.length * 112
@@ -551,6 +570,10 @@ Item {
         id: roster
         required property bool blue
         required property var robots
+        function slotFor(seat) {
+            const index = robots.findIndex(robot => robot.id === seat)
+            return index < 0 ? null : cards.itemAt(index)
+        }
         readonly property color surface: blue ? root.blueSurface : root.redSurface
         readonly property color accent: blue ? root.blueAccent : root.redAccent
         color: Qt.tint("#1c2934", Qt.alpha(surface, .55))
@@ -579,6 +602,7 @@ Item {
             readonly property real cardHeight: Math.max(0, Math.min(137,
                 (height - spacing * (roster.robots.length - 1)) / Math.max(1, roster.robots.length)))
             Repeater {
+                id: cards
                 model: roster.robots.length
                 Item {
                     required property int index
@@ -593,6 +617,7 @@ Item {
                     }
                     DashboardRobotCard {
                         anchors.fill: parent
+                        arrivalPhase: arrival.destination === slot ? arrival.phase : 1
                         robot: roster.robots[slot.index] ?? ({})
                         blue: roster.blue
                         sideSurface: roster.surface
@@ -932,6 +957,7 @@ Item {
                     color: root.pageRoot.allyIsRed ? root.redAccent : root.blueAccent
                     font.pixelSize: 11; font.bold: true
                 }
+                AimBadge { reading: root.game?.autoAimState ?? -1 }
             }
             Item {
                 width: parent.width

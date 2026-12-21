@@ -22,6 +22,8 @@ Item {
     readonly property var gameDataContext: typeof gameData !== "undefined" ? gameData : null
     readonly property bool commandStyle: Boolean(gameDataContext?.uses2027Protocol)
     property bool heavyPilot: false
+    readonly property bool heavyTransforming:
+        Boolean((pilotCardLoader.item as Tactical.PilotRobotCard)?.heavyMotion?.transforming)
     // qmllint enable unqualified
 
     // === 数据属性（绑定 gameData 上下文） ===
@@ -250,6 +252,7 @@ Item {
                         "_" + robotType + ".png"
 
     Loader {
+        id: pilotCardLoader
         active: root.commandStyle
         anchors.fill: parent
         anchors.leftMargin: 16

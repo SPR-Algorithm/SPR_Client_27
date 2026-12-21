@@ -2852,6 +2852,9 @@ void MainWindow::createCenterArea() {
   }
 
   m_leftBottomPanel->setSource(QUrl("qrc:/qml/LeftBottomPanel.qml"));
+  if (auto *panel = m_leftBottomPanel->rootObject())
+    connect(panel, SIGNAL(heavyTransformingChanged()), this,
+            SLOT(syncHeavyPilotForm()));
 
   // [关键] setSource 后再次设置透明度 (quickWindow 现已可用)
   makeQQuickWidgetTransparent(m_leftBottomPanel);
@@ -4443,6 +4446,14 @@ void MainWindow::refreshHeroVideoStream() {
   qInfo() << "[herovideo] MainWindow: hero video stream manually refreshed";
 }
 
+void MainWindow::syncHeavyPilotForm() {
+  // The deck and vehicle card render in separate QML engines.
+  auto *deck = m_heavyDeck->rootObject();
+  const auto *panel = m_leftBottomPanel->rootObject();
+  if (deck && panel)
+    deck->setProperty("transforming", panel->property("heavyTransforming").toBool());
+}
+
 void MainWindow::syncHeavyPilot(bool enter) {
   if (!m_heavyDeck || !m_heavyEntry || !m_gameData)
     return;
@@ -4467,7 +4478,7 @@ void MainWindow::syncHeavyPilot(bool enter) {
   if (!enter || !m_heavyEntry->rootObject())
     return;
   auto *entry = m_heavyEntry->rootObject();
-  entry->setProperty("blue", id == 101);
+  entry->setProperty("seatId", id);
   entry->setProperty("deck", QVariant::fromValue(m_heavyDeck->rootObject()));
   m_heavyEntry->show();
   m_heavyEntry->raise();
@@ -8353,15 +8364,21 @@ void MainWindow::onSettingsLoginRequested(const QString &robotType) {
 #endif
   m_controllerLink->setSeatLoggedIn(true);
   updateExchangeHintText(robotType);
-  if (m_gameData && m_gameData->uses2027Protocol() && (robotId == 1 || robotId == 101)) {
-    closeSettingsPanel();
-    if (m_tacticalMode)
-      applyTacticalMode(false);
-    else
-      syncHeavyPilot(true);
-  } else {
+  if (!m_gameData || !m_gameData->uses2027Protocol()) {
     syncHeavyPilot();
+    return;
   }
+  closeSettingsPanel();
+  setCommandSummaryVisible(false);
+  setTacticalLargeMapMode(false);
+  const bool heavy = robotId == 1 || robotId == 101;
+  if (heavy && !m_tacticalMode)
+    syncHeavyPilot(true);
+  else
+    applyTacticalMode(!heavy);
+  if (!heavy && m_qmlTacticalPage && m_qmlTacticalPage->rootObject())
+    QMetaObject::invokeMethod(m_qmlTacticalPage->rootObject(), "playSeatArrival",
+                              Q_ARG(QVariant, QVariant(robotId)));
 }
 
 void MainWindow::onCommonCommandRequested(int commandType, int param) {
@@ -8382,6 +8399,10 @@ void MainWindow::onCommonCommandRequested(int commandType, int param) {
 }
 
 void MainWindow::onSettingsLogoutRequested() {
+  if (m_gameData)
+    m_gameData->clearAutoAim();
+  if (m_qmlTacticalPage && m_qmlTacticalPage->rootObject())
+    QMetaObject::invokeMethod(m_qmlTacticalPage->rootObject(), "cancelSeatArrival");
   m_controllerLink->setSeatLoggedIn(false);
   resetKeyboardMouseControlState(true);
   m_exchangeHintLoginActive = false;

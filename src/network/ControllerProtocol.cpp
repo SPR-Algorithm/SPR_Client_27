@@ -18,6 +18,7 @@ enum class Type : quint8 {
   TerminalStatus = 2,
   ArmCommand = 17,
   ArmFeedback = 18,
+  AimReport = 19,
 };
 
 template <typename T> void appendLe(QByteArray &bytes, T value) {
@@ -152,6 +153,12 @@ std::optional<ArmFeedback> decodeFeedback(QByteArrayView frame) {
   if (!feedback.session || !feedback.robotId || !validPose(feedback.pose))
     return std::nullopt;
   return feedback;
+}
+
+std::optional<AimReport> decodeAimReport(QByteArrayView frame) {
+  if (!validFrame(frame, Type::AimReport, 2) || quint8(frame[10]) > 4)
+    return std::nullopt;
+  return AimReport{readLe<quint16>(frame, 7), quint8(frame[9]), quint8(frame[10])};
 }
 
 QByteArray encodeStatus(const TerminalStatus &status) {

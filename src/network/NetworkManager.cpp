@@ -1245,6 +1245,8 @@ void NetworkManager::startMqtt(const QString &brokerUri,
             MqttLogger::instance()->startSession();
           } else {
             MqttLogger::instance()->stopSession();
+            if (m_gameData)
+              m_gameData->clearAutoAim();
             m_hasMqttGameStatus = false;
           }
           emit mqttConnectionChanged(connected);
@@ -1263,6 +1265,8 @@ void NetworkManager::startMqtt(const QString &brokerUri,
 }
 
 void NetworkManager::stopMqtt() {
+  if (m_gameData)
+    m_gameData->clearAutoAim();
   if (m_mqttManager) {
     m_mqttManager->disconnect();
   }
@@ -1745,6 +1749,10 @@ void NetworkManager::processMqttMessage(const QString &topic,
 
     if (!data.isEmpty()) {
       if (m_gameData->uses2027Protocol() && ControllerProtocol::hasPrefix(data)) {
+        if (const auto report = ControllerProtocol::decodeAimReport(data)) {
+          m_gameData->recordAutoAim(report->robotId, report->sequence, report->state);
+          return;
+        }
         if (const auto feedback = ControllerProtocol::decodeFeedback(data);
             feedback && armSeatConnected() && feedback->robotId == m_gameData->currentRobotId())
           emit armFeedbackReceived(*feedback);

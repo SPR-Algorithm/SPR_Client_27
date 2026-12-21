@@ -573,6 +573,7 @@ Q_PROPERTY(int runeActivationStartRemainingTime READ runeActivationStartRemainin
 Q_PROPERTY(QVariantList runeGroupAverageRings READ runeGroupAverageRings NOTIFY runeStatusChanged)
 Q_PROPERTY(QVariantList runeGroupDeltas READ runeGroupDeltas NOTIFY runeStatusChanged)
 Q_PROPERTY(int currentRobotId READ currentRobotId NOTIFY myRobotUpdated)
+Q_PROPERTY(int autoAimState READ autoAimState NOTIFY autoAimStateChanged)
 Q_PROPERTY(int matchProfileIndex READ matchProfileIndex NOTIFY matchProfileChanged)
 Q_PROPERTY(bool uses2027Protocol READ uses2027Protocol NOTIFY matchProfileChanged)
 Q_PROPERTY(bool hasBases READ hasBases NOTIFY matchProfileChanged)
@@ -756,6 +757,9 @@ public:
   QString mapBackground() const;
   QVariantMap territoryStatus() const { return m_territoryStatus; }
   QVariantMap dashboardData() const;
+  int autoAimState() const;
+  void recordAutoAim(quint8 robotId, quint16 sequence, quint8 state);
+  void clearAutoAim();
   QJsonObject teamHeavyStatus() const;
   void updateTeamHeavyStatus(const QJsonObject &status);
   void updateDashboardSentry(const robomaster::SentryStatusSync &data);
@@ -1256,6 +1260,7 @@ public slots:
   QString heroFrameDataUrl() const;
 
 signals:
+  void autoAimStateChanged();
   void matchProfileChanged();
   void mapPositionsChanged();
   // 兑换更新信号
@@ -1545,6 +1550,12 @@ private:
     bool seenBeforeInstallation = false;
   };
   QHash<int, HeavyDashboardState> m_dashboardHeavy;
+  struct AimReading {
+    QTimer *expiry = nullptr;
+    quint16 sequence = 0;
+    int state = -1;
+  };
+  QHash<int, AimReading> m_aimReadings;
   int m_dashboardHeavyElapsed = -1;
   qint64 m_dashboardStatusAt = 0;
   qint64 m_dashboardUnitsAt = 0;

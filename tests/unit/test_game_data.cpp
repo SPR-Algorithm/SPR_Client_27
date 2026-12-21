@@ -154,6 +154,68 @@ private slots:
   }
 
 #ifdef RM_HAS_MQTT
+  void test2027AimReports() {
+    GameData game;
+    game.setMatchProfile(RM::MatchProfile::Rmuc2027);
+    game.setCurrentRobotId(103);
+    RM::NetworkManager network(&game);
+    QSignalSpy video(&network, &RM::NetworkManager::customVideoPayloadReceived);
+    QSignalSpy arm(&network, &RM::NetworkManager::armFeedbackReceived);
+    auto report = [&](const char *hex) {
+      const auto frame = QByteArray::fromHex(hex);
+      robomaster::CustomByteBlock block;
+      block.set_data(frame.toStdString());
+      QVERIFY(QMetaObject::invokeMethod(&network, "processMqttMessage", Qt::DirectConnection,
+          Q_ARG(QString, QStringLiteral("CustomByteBlock")),
+          Q_ARG(QByteArray, QByteArray::fromStdString(block.SerializeAsString()))));
+    };
+    auto card = [&](int id) {
+      const auto rows = game.dashboardData().value(id >= 100 ? "blueRobots" : "redRobots").toList();
+      for (const auto &row : rows)
+        if (row.toMap().value("id").toInt() == id)
+          return row.toMap().value("aimState");
+      return QVariant{};
+    };
+    QCOMPARE(game.autoAimState(), -1);
+    report("53505241011302ffff6701080e"); // B3, seq 65535
+    QCOMPARE(game.autoAimState(), 1);
+    report("53505241011302000067038aaa"); // wrap to 0
+    QCOMPARE(game.autoAimState(), 3);
+    report("53505241011302ffff6701080e"); // late
+    report("5350524101130201006705f8bc"); // unknown state, valid CRC
+    report("53505241011302010067021fcd"); // corrupt CRC
+    report("5350524101130201006702");     // truncated
+    report("5350524101130201000303d01b"); // R3, other team
+    report("5350524101130209006602ed7a"); // B2, absent from roster
+    QVERIFY(!card(3).isValid());
+    QCOMPARE(game.autoAimState(), 3);
+    report("5350524101130205006500ce40");
+    report("5350524101130207006801dbcb");
+    report("5350524101130206006a026eeb");
+    report("5350524101130202006b046872");
+    QCOMPARE(card(101).toInt(), 0);
+    QCOMPARE(card(103).toInt(), 3);
+    QCOMPARE(card(104).toInt(), 1);
+    QCOMPARE(card(106).toInt(), 2);
+    QCOMPARE(card(107).toInt(), 4);
+    QCOMPARE(video.count(), 0);
+    QCOMPARE(arm.count(), 0);
+    QTRY_COMPARE_WITH_TIMEOUT(game.autoAimState(), -1, 1800);
+    report("53505241011302000067038aaa");
+    QCOMPARE(game.autoAimState(), 3);
+    game.setCurrentRobotId(3);
+    QCOMPARE(game.autoAimState(), -1);
+    report("5350524101130201000303d01b");
+    QCOMPARE(game.autoAimState(), 3);
+    network.stopMqtt();
+    QCOMPARE(game.autoAimState(), -1);
+    game.setMatchProfile(RM::MatchProfile::Rmul1v1);
+    report("5350524101130201000303d01b");
+    QCOMPARE(game.autoAimState(), 3);
+    game.setMatchProfile(RM::MatchProfile::Rmul3v3);
+    QCOMPARE(game.autoAimState(), -1);
+  }
+
   void test2027InboundTopics() {
     GameData game;
     game.setMatchProfile(RM::MatchProfile::Rmuc2027);

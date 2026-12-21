@@ -6,7 +6,13 @@ import "DashboardFormat.js" as Format
 // A short, non-interactive arrival ribbon. It never mutates the reported form.
 Item {
     id: entry
-    property bool blue: false
+    property int seatId: 1
+    readonly property bool blue: seatId >= 100
+    readonly property int number: seatId % 100
+    readonly property bool heavy: number === 1
+    readonly property string title: (blue ? "蓝方 B" : "红方 R") + number + "  /  "
+        + (heavy ? "重装操作台" : number === 6 ? "空中系统" : "步兵")
+    visible: phase < 1
     property var deck: null
     readonly property bool hero: (deck?.heavy?.installedAt ?? 0) > 0
     readonly property string form: hero ? "英雄形态"
@@ -39,9 +45,12 @@ Item {
     }
     Item {
         anchors.centerIn: parent
+        anchors.verticalCenterOffset: entry.heavy ? 0 : -entry.height * .11
+        clip: true
         width: 850
         height: 160
-        scale: Math.min(entry.width / width, entry.height / height)
+        scale: entry.heavy ? Math.min(entry.width / width, entry.height / height)
+                           : Math.min(entry.width / 2120, entry.height / 1200)
         opacity: Math.min(1, entry.phase * 9) * (1 - entry.retreat)
         Canvas {
             id: aura
@@ -120,7 +129,7 @@ Item {
             fillMode: Image.PreserveAspectFit
             scale: entry.extent
             opacity: entry.extent
-            source: Format.portrait(entry.blue, 1, entry.hero)
+            source: Format.portrait(entry.blue, entry.number, entry.hero)
         }
         Column {
             x: 358 + (1 - entry.extent) * 55
@@ -128,13 +137,13 @@ Item {
             opacity: entry.extent
             spacing: 2
             Text {
-                text: (entry.blue ? "蓝方 B1" : "红方 R1") + "  /  重装操作台"
+                text: entry.title
                 font.pixelSize: 24
                 font.bold: true
                 color: "#f6fbff"
             }
             Text {
-                text: entry.form
+                text: entry.heavy ? entry.form : "战术总览"
                 font.pixelSize: 18
                 color: entry.hero ? Format.heavyGold() : entry.team
                 font.bold: true

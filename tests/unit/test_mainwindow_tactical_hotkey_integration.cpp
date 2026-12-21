@@ -824,7 +824,81 @@ private slots:
     QVERIFY(!settings->isVisible());
   }
 
+  void testSeatArrivalOnDashboard() {
+    QTest::failOnWarning(QRegularExpression(QStringLiteral(".*(HeavyPilotEntry|AimBadge|CommandDashboard)\\.qml:.*")));
+    qputenv("RM_MATCH_PROFILE", "rmuc2027");
+    qputenv("RM_START_VIEW", "video");
+    const auto reset = qScopeGuard([] {
+      qputenv("RM_MATCH_PROFILE", "legacy2026");
+      qunsetenv("RM_START_VIEW");
+    });
+    RM::MainWindow window;
+    window.resize(1280, 720);
+    window.show();
+    auto *game = window.findChild<GameData *>();
+    auto *dashboard = window.findChild<QQuickWidget *>("tacticalPageWidget");
+    auto *deck = window.findChild<QQuickWidget *>("heavyPilotDeck");
+    auto *heavyEntry = window.findChild<QQuickWidget *>("heavyPilotEntry");
+    QVERIFY(game && deck && heavyEntry && dashboard && dashboard->rootObject());
+    auto *arrival = findVisualItem(dashboard->rootObject(), "dashboardSeatArrival");
+    QVERIFY(arrival);
+    const auto output = qEnvironmentVariable("RM_SEAT_DIR");
+    for (const int seat : {3, 104, 6, 106, 103}) {
+      if (seat == 103)
+        QVERIFY(QMetaObject::invokeMethod(&window, "onMatchProfileRequested", Q_ARG(int, 3)));
+      window.toggleSettingsPanel();
+      QQuickItem *settings = nullptr;
+      // The panel's scene belongs to a separate QQuickWindow.
+      for (auto *panel : window.findChildren<QQuickWidget *>()) {
+        if (panel->source().path().endsWith("/SettingsPanel.qml")) {
+          settings = panel->rootObject();
+          QVERIFY(panel->isVisible() && settings);
+          break;
+        }
+      }
+      QVERIFY(settings);
+      const QString key = QString(seat >= 100 ? "B" : "R") + QString::number(seat % 100);
+      auto *tile = findVisualItem(settings, "seat" + key);
+      QVERIFY(tile && QMetaObject::invokeMethod(tile, "clicked"));
+      auto *login = findVisualItem(settings, "loginButton");
+      QVERIFY(login && QMetaObject::invokeMethod(login, "clicked"));
+      QCOMPARE(game->currentRobotId(), seat);
+      QVERIFY(dashboard->isVisible() && !deck->isVisible() && !heavyEntry->isVisible());
+      QVERIFY(!window.tacticalLargeMapMode());
+      QCOMPARE(arrival->property("seatId").toInt(), seat);
+      const QString title = arrival->property("title").toString();
+      QVERIFY(title.contains(key));
+      QVERIFY(title.endsWith(seat % 100 == 6 ? QStringLiteral("空中系统") : QStringLiteral("步兵")));
+      QVERIFY(arrival->isVisible());
+      auto *badge = findVisualItem(dashboard->rootObject(), "rosterAim" + QString::number(seat));
+      QVERIFY(badge && badge->isVisible());
+      QCOMPARE(badge->property("reading").toInt(), -1);
+      game->recordAutoAim(seat, 10, 3);
+      QCOMPARE(badge->property("reading").toInt(), 3);
+      const auto slot = arrival->property("destination").value<QQuickItem *>();
+      QVERIFY(slot && slot->isAncestorOf(badge));
+      if (!output.isEmpty()) {
+        quint16 sequence = 10;
+        QTimer reports;
+        connect(&reports, &QTimer::timeout, &window, [&] {
+          game->recordAutoAim(seat, ++sequence, seat % 100 == 6 ? 2 : 3);
+        });
+        reports.start(75);
+        QTRY_VERIFY(arrival->property("phase").toReal() >= .34);
+        QVERIFY(window.grab().save(QDir(output).filePath(key + "-entry.png")));
+        QTRY_VERIFY(arrival->property("phase").toReal() >= .73);
+        QVERIFY(window.grab().save(QDir(output).filePath(key + "-dock.png")));
+      }
+    }
+    QTRY_VERIFY_WITH_TIMEOUT(!arrival->isVisible(), 2300);
+    QVERIFY(dashboard->isVisible());
+    auto *lastBadge = findVisualItem(dashboard->rootObject(), "rosterAim103");
+    QVERIFY(lastBadge);
+    QTRY_COMPARE(lastBadge->property("reading").toInt(), -1);
+  }
+
   void testHeavyPilotFollowsConfirmedSeat() {
+    QTest::failOnWarning(QRegularExpression(QStringLiteral("qrc:/qml/Tactical/DashboardHeavyEffects.qml:.*")));
     qputenv("RM_MATCH_PROFILE", "rmuc2027");
     qputenv("RM_CLIENT_ROBOT_ID", "3");
     qunsetenv("RM_START_VIEW");
@@ -902,6 +976,11 @@ private slots:
       QCOMPARE(deck->rootObject()->property("blue").toBool(), blue);
       QCOMPARE(entry->rootObject()->property("blue").toBool(), blue);
       QCOMPARE(entry->rootObject()->property("form").toString(), QStringLiteral("形态待同步"));
+      auto *pilotAim = findVisualItem(vehicle->rootObject(), "pilotAim");
+      QVERIFY(pilotAim && pilotAim->isVisible());
+      game->recordAutoAim(seat, 1, 1);
+      QCOMPARE(pilotAim->property("reading").toInt(), 1);
+      QCOMPARE(pilotAim->property("label").toString(), QStringLiteral("搜索"));
       QCOMPARE(link->status().value("seat").toInt(), seat);
       QVERIFY(!link->status().value("requested").toBool());
       robomaster::RobotStaticStatus status;
@@ -942,10 +1021,73 @@ private slots:
       showFrame();
       capture(name + "-pilot");
       link->closeLink();
+
+      auto *card = findVisualItem(vehicle->rootObject(), "pilotVehicleCard");
+      QVERIFY(card);
+      auto *effect = findVisualItem(card, "pilotHeavyEffects");
+      auto *title = findVisualItem(card, "pilotVehicleTitle");
+      auto *engineer = findVisualItem(card, "pilotEngineerPortrait");
+      auto *hero = findVisualItem(card, "pilotHeroPortrait");
+      auto *formStatus = findVisualItem(deck->rootObject(), "pilotHeavyFormStatus");
+      QVERIFY(effect && title && engineer && hero && formStatus);
+      const auto portraitArea = engineer->mapRectToItem(card, engineer->boundingRect());
+      QCOMPARE(effect->property("portraitBounds").toRectF(), portraitArea);
+
+      robomaster::GameStatus battle;
+      battle.set_current_stage(static_cast<int>(GameStage::BATTLE));
+      battle.set_current_round(1);
+      battle.set_stage_elapsed_sec(130);
+      battle.set_stage_countdown_sec(290);
+      game->updateGameStatus(battle);
+      robomaster::GlobalLogisticsStatus logistics;
+      logistics.set_tech_level(3);
+      game->updateGlobalLogisticsStatus(logistics);
+      QTRY_VERIFY(effect->property("allowed").toBool());
+      QCOMPARE(formStatus->property("text").toString(), QStringLiteral("可安装 · 待确认"));
+      QCOMPARE(engineer->opacity(), 1.0);
+      QCOMPARE(hero->opacity(), 0.0);
+      const QString accent = blue ? QStringLiteral("#8bcdff") : QStringLiteral("#fa9284");
+      QCOMPARE(effect->property("ionColor").value<QColor>(), QColor(accent));
+      QVERIFY(title->property("text").toString().contains(accent + QStringLiteral("'>工")));
+      if (!output.isEmpty()) {
+        QTRY_VERIFY(effect->property("charge").toDouble() > 0.95);
+        capture(name + "-heavy-unlocked");
+      }
+
+      robomaster::RoboMasterMessage confirmation;
+      confirmation.mutable_event()->set_event_id(16);
+      confirmation.mutable_event()->set_param(blue ? "1" : "101");
+      game->processProtocolData(confirmation);
+      QVERIFY(!effect->property("transforming").toBool());
+      confirmation.mutable_event()->set_param(std::to_string(seat));
+      game->processProtocolData(confirmation);
+      QTRY_VERIFY(effect->property("transforming").toBool());
+      QCOMPARE(formStatus->property("text").toString(), QStringLiteral("变形中"));
+      QCOMPARE(engineer->opacity(), 1.0);
+      QVERIFY(!effect->property("hero").toBool());
+      QTRY_VERIFY(hero->opacity() > 0);
+      QVERIFY(hero->opacity() < 1.0 && engineer->opacity() > 0);
+      capture(name + "-heavy-wave");
+      QTRY_VERIFY(!effect->property("transforming").toBool() && effect->property("hero").toBool());
+      QCOMPARE(engineer->opacity(), 0.0);
+      QCOMPARE(hero->opacity(), 1.0);
+      QCOMPARE(effect->property("ionColor").value<QColor>(), QColor("#ffcb77"));
+      QVERIFY(title->property("text").toString().contains(QStringLiteral("#ffcb77'>雄")));
+      QCOMPARE(formStatus->property("text").toString(), QStringLiteral("安装成功"));
+      capture(name + "-heavy-installed");
+
       QTest::keyClick(window.centralWidget(), Qt::Key_T, Qt::ControlModifier);
       QTRY_VERIFY(tactical->isVisible() && !deck->isVisible());
       QTest::keyClick(window.centralWidget(), Qt::Key_T, Qt::ControlModifier);
       QTRY_VERIFY(!tactical->isVisible() && deck->isVisible());
+      effect = findVisualItem(card, "pilotHeavyEffects");
+      QVERIFY(effect && effect->property("hero").toBool());
+      QVERIFY(!effect->property("transforming").toBool());
+      battle.set_current_round(2);
+      game->updateGameStatus(battle);
+      QTRY_COMPARE(engineer->opacity(), 1.0);
+      QCOMPARE(hero->opacity(), 0.0);
+      QVERIFY(!effect->property("allowed").toBool());
       if (!blue) {
         QTest::keyClick(window.centralWidget(), Qt::Key_T, Qt::ControlModifier);
         QTRY_VERIFY(!deck->isVisible() && !entry->isVisible());
@@ -954,6 +1096,7 @@ private slots:
     QVERIFY(QMetaObject::invokeMethod(&window, "onSettingsLoginRequested",
                                      Q_ARG(QString, QStringLiteral("B3 - 步兵"))));
     QVERIFY(!entry->isVisible() && !deck->isVisible());
+    QVERIFY(tactical->isVisible());
     QVERIFY(QMetaObject::invokeMethod(&window, "onSettingsLoginRequested",
                                      Q_ARG(QString, QStringLiteral("B1 - 重装"))));
     QVERIFY(deck->isVisible());
@@ -1119,6 +1262,9 @@ private slots:
     QVERIFY(QToolTip::text().contains(QStringLiteral("选择车位并登录")));
     QVERIFY(QMetaObject::invokeMethod(&window, "onSettingsLoginRequested",
                                       Q_ARG(QString, QStringLiteral("R3 - 步兵"))));
+    QTRY_VERIFY(screen->isVisible());
+    QTest::keyClick(window.centralWidget(), Qt::Key_T, Qt::ControlModifier);
+    QTRY_VERIFY(miniMap->isVisible() && !screen->isVisible());
     QTest::keyClick(miniMap, Qt::Key_H);
     QVERIFY(!findPanel(QStringLiteral("ExchangePanel.qml")));
     QVERIFY(QToolTip::text().contains(QStringLiteral("未开放远程兑换")));

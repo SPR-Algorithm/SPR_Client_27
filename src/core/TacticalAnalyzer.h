@@ -28,7 +28,7 @@ class TacticalAnalyzer : public QObject {
     Q_OBJECT
 
     Q_PROPERTY(QVariantMap headerData READ headerData NOTIFY snapshotUpdated)
-    Q_PROPERTY(QVariantMap dashboardData READ dashboardData NOTIFY snapshotUpdated)
+    Q_PROPERTY(QVariantMap dashboardData READ dashboardData NOTIFY dashboardDataChanged)
     Q_PROPERTY(QVariantMap resourceData READ resourceData NOTIFY snapshotUpdated)
     Q_PROPERTY(QVariantMap topStatusData READ topStatusData NOTIFY snapshotUpdated)
     Q_PROPERTY(QVariantList keyEvents READ keyEvents NOTIFY snapshotUpdated)
@@ -94,6 +94,7 @@ public:
 
 signals:
     void snapshotUpdated();
+    void dashboardDataChanged();
     void useMockDataChanged();
     void layoutModeChanged();
     void enemyPaidRespawnDetected(int robotId);

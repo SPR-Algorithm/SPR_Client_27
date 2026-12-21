@@ -59,6 +59,7 @@
         <file>Tactical/DashboardSummaryTable.qml</file>
         <file>Tactical/PilotMatchHud.qml</file>
         <file>Tactical/HeavyPilotEntry.qml</file>
+        <file>Tactical/AimBadge.qml</file>
         <file>Tactical/HeavyPilotDeck.qml</file>
         <file>Tactical/PilotRobotCard.qml</file>
         <file>Tactical/TacticalLargeMapOverlay.qml</file>

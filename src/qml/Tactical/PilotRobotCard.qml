@@ -15,7 +15,9 @@ Rectangle {
     readonly property int number: Number(game?.robotId || 3) % 100
     readonly property bool blue: Number(game?.robotId || 3) >= 100
     readonly property bool heavy: number === 1
-    readonly property bool installed: robot.heavy?.installedAt > 0
+    readonly property DashboardHeavyEffects heavyMotion: heavyEffect.item as DashboardHeavyEffects
+    readonly property bool heavyHero: heavyMotion?.hero ?? (robot.heavy?.installedAt > 0)
+    readonly property real heavyHeroMix: heavyMotion?.heroMix ?? (heavyHero ? 1 : 0)
     readonly property bool hasTelemetry: Boolean(robot.isClientConnected)
     readonly property bool hasModuleData: (game?.moduleData?.length || 0) > 0
     readonly property var moduleStates: game?.moduleStates || []
@@ -81,6 +83,7 @@ Rectangle {
     }
 
     ColumnLayout {
+        id: contents
         anchors.fill: parent
         anchors.leftMargin: 13 * root.unit
         anchors.rightMargin: 12 * root.unit
@@ -106,8 +109,9 @@ Rectangle {
                 }
             }
             Text {
+                objectName: "pilotVehicleTitle"
                 Layout.fillWidth: true
-                text: root.heavy ? Format.heavyName(root.blue, root.installed)
+                text: root.heavy ? Format.heavyName(root.blue, root.heavyHero)
                     : root.number === 6 ? "空中系统" : root.number === 7 ? "哨兵" : "步兵"
                 textFormat: root.heavy ? Text.RichText : Text.PlainText
                 color: "#eff5fa"
@@ -150,17 +154,31 @@ Rectangle {
         }
 
         RowLayout {
+            id: portraitRow
             Layout.fillWidth: true
             Layout.preferredHeight: 74 * root.unit
             spacing: 11 * root.unit
-            Image {
+            Item {
                 id: portrait
                 objectName: "pilotVehiclePortrait"
                 Layout.preferredWidth: 108 * root.unit
                 Layout.fillHeight: true
-                source: Format.portrait(root.blue, root.number, root.installed)
-                fillMode: Image.PreserveAspectFit
-                smooth: true
+                Image {
+                    objectName: "pilotEngineerPortrait"
+                    anchors.fill: parent
+                    source: Format.portrait(root.blue, root.number, false)
+                    opacity: 1 - root.heavyHeroMix
+                    fillMode: Image.PreserveAspectFit
+                    smooth: true
+                }
+                Image {
+                    objectName: "pilotHeroPortrait"
+                    anchors.fill: parent
+                    source: root.heavy ? Format.portrait(root.blue, root.number, true) : ""
+                    opacity: root.heavyHeroMix
+                    fillMode: Image.PreserveAspectFit
+                    smooth: true
+                }
             }
             ColumnLayout {
                 Layout.fillWidth: true
@@ -170,6 +188,13 @@ Rectangle {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 35 * root.unit
                     label: "血量"
+                    AimBadge {
+                        objectName: "pilotAim"
+                        x: 43 * root.unit
+                        anchors.verticalCenter: parent.verticalCenter
+                        reading: root.game?.autoAimState ?? -1
+                        compact: parent.width < 235
+                    }
                     value: (root.hasTelemetry ? Format.number(root.game.currentHealth) : "—")
                         + " / " + ((root.game?.maxHealth || 0) > 0 ? Format.number(root.game.maxHealth) : "—")
                     fraction: root.hasTelemetry ? Format.ratio(root.game.currentHealth, root.game.maxHealth) : 0
@@ -283,14 +308,19 @@ Rectangle {
     }
 
     Loader {
+        id: heavyEffect
         anchors.fill: parent
         active: root.heavyPilot && root.heavy
+        z: 10
         sourceComponent: DashboardHeavyEffects {
-            teamColor: root.accent
+            objectName: "pilotHeavyEffects"
+            teamColor: Format.heavyAccent(root.blue)
             gold: Format.heavyGold()
             installedAt: root.robot.heavy?.installedAt || 0
             allowed: !!root.robot.heavy?.allowed
-            portraitBounds: portrait.mapToItem(root, Qt.rect(0, 0, portrait.width, portrait.height))
+            portraitBounds: Qt.rect(contents.x + portraitRow.x + portrait.x,
+                                    contents.y + portraitRow.y + portrait.y,
+                                    portrait.width, portrait.height)
         }
     }
 

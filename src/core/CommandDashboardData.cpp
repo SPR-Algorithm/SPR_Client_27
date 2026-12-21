@@ -1,4 +1,5 @@
 #include "GameData.h"
+#include "../network/ControllerProtocol.h"
 
 #include "robomaster.pb.h"
 
@@ -50,7 +51,48 @@ QString officialReason(int reason) {
 }
 }
 
+int GameData::autoAimState() const {
+  return m_aimReadings.value(m_currentRobotId).state;
+}
+
+void GameData::recordAutoAim(quint8 robotId, quint16 sequence, quint8 state) {
+  if (!uses2027Protocol() || state > 4 || (robotId >= 100) != (m_currentRobotId >= 100)
+      || !getRobotById(robotId))
+    return;
+  auto &reading = m_aimReadings[robotId];
+  if (!reading.expiry) {
+    reading.expiry = new QTimer(this);
+    reading.expiry->setSingleShot(true);
+    reading.expiry->setTimerType(Qt::PreciseTimer);
+    connect(reading.expiry, &QTimer::timeout, this, [this, robotId] {
+      m_aimReadings[robotId].state = -1;
+      emit autoAimStateChanged();
+    });
+  } else if (reading.expiry->isActive() &&
+             !RM::ControllerProtocol::isNewer(sequence, reading.sequence)) {
+    return;
+  }
+  reading.expiry->start(1000);
+  reading.sequence = sequence;
+  if (reading.state != state) {
+    reading.state = state;
+    emit autoAimStateChanged();
+  }
+}
+
+void GameData::clearAutoAim() {
+  if (m_aimReadings.isEmpty())
+    return;
+  for (const auto &reading : std::as_const(m_aimReadings)) {
+    reading.expiry->stop();
+    reading.expiry->deleteLater();
+  }
+  m_aimReadings.clear();
+  emit autoAimStateChanged();
+}
+
 void GameData::resetDashboardSeat(bool teamChanged) {
+  clearAutoAim();
   m_seatModules.Clear();
   m_sentryControl = -1;
   if (uses2027Protocol()) {
@@ -429,6 +471,8 @@ QVariantMap GameData::dashboardData() const {
     const bool currentHeat = ownSeat && m_dashboardHeatAt > 0 &&
         now - m_dashboardHeatAt <= dashboardPacketTimeoutMs;
     QVariantMap card{{"number", slot}, {"id", id}, {"name", robotName(slot)}, {"selected", ownSeat}};
+    if (red == redPerspective)
+      card.insert("aimState", m_aimReadings.value(id).state);
     if (slot == 1 && red == redPerspective)
       card.insert(QStringLiteral("heavy"), dashboardHeavyState(id));
     if (slot != 6 && (robot.hasTabGlobalSnapshot || currentHeat)) {
