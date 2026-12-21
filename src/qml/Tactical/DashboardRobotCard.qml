@@ -13,6 +13,8 @@ Rectangle {
     property real surfaceOpacity: 1
     property real portraitOpacity: 1
     property real textOpacity: 1
+    property real arrivalPhase: 1
+    readonly property bool showAim: robot.aimState !== undefined
     readonly property color accent: blue ? "#8ac8fb" : "#f69589"
     readonly property bool aerial: robot.number === 6
     readonly property bool isHeavy: robot.number === 1
@@ -108,9 +110,10 @@ Rectangle {
         opacity: root.portraitOpacity
         x: 12
         anchors.verticalCenter: parent.verticalCenter
-        anchors.verticalCenterOffset: root.showsHeavyForm ? 8 : 0
+        anchors.verticalCenterOffset: (root.showsHeavyForm ? 8 : 0) - (root.showAim ? 6 : 0)
         width: Math.max(41, Math.min(parent.width * 0.29, 68))
-        height: Math.max(0, Math.min(parent.height - (root.showsHeavyForm ? 25 : 14), 56))
+        height: Math.max(0, Math.min(parent.height - (root.showsHeavyForm ? 25 : 14)
+            - (root.showAim ? 12 : 0), 56))
 
         Image {
             anchors.fill: parent
@@ -148,6 +151,17 @@ Rectangle {
             font.pixelSize: 10
             font.bold: true
         }
+    }
+
+    AimBadge {
+        objectName: "rosterAim" + root.robot.id
+        visible: root.showAim
+        opacity: root.textOpacity
+        anchors.horizontalCenter: portrait.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 3
+        reading: root.robot.aimState ?? -1
+        compact: true
     }
 
     RowLayout {
@@ -267,6 +281,36 @@ Rectangle {
                 value: visible ? Math.round(root.robot.heat / root.robot.maxHeat * 100) + "%" : ""
                 fraction: Format.ratio(root.robot.heat, root.robot.maxHeat)
                 accent: root.robot.heatPenalty ? "#ff997f" : "#ffd08d"
+            }
+        }
+    }
+
+    Item {
+        id: docking
+        visible: root.arrivalPhase > .68 && root.arrivalPhase < 1
+        anchors.fill: parent
+        readonly property real travel: Math.max(0, Math.min(1, (root.arrivalPhase - .68) / .27))
+        opacity: Math.min(1, (1 - root.arrivalPhase) * 8)
+        z: 8
+        Rectangle {
+            anchors.fill: parent
+            color: "transparent"
+            border.color: root.accent
+            border.width: 2
+            opacity: Math.sin(docking.travel * Math.PI)
+        }
+        Rectangle {
+            width: parent.width * .44
+            height: parent.height
+            x: (parent.width + width) * (root.blue ? docking.travel : 1 - docking.travel) - width
+            rotation: 12
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0; color: "transparent" }
+                GradientStop { position: .5; color: Qt.alpha(root.accent, .53) }
+                GradientStop { position: .53; color: "#b4ebfbff" }
+                GradientStop { position: .55; color: Qt.alpha(root.accent, .34) }
+                GradientStop { position: 1; color: "transparent" }
             }
         }
     }

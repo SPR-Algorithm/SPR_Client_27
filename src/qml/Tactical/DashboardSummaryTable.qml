@@ -171,6 +171,11 @@ Rectangle {
                                 font.pixelSize: root.width < 580 ? 10 : 12
                                 elide: Text.ElideRight
                             }
+                            AimBadge {
+                                visible: line.robot.aimState !== undefined
+                                reading: line.robot.aimState ?? -1
+                                compact: parent.width < 98 || root.compact
+                            }
                             Repeater {
                                 id: effects
                                 model: line.invincible || line.reviving ? [] : (line.robot.effects || []).slice(0, 2)

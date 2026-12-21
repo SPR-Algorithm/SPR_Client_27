@@ -118,6 +118,38 @@ Item {
         ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2)
 
         ctx.translate(bounds.x + bounds.width / 2, y)
+        // Close six iris segments over the portrait, then release two
+        // counter-rotating rings as the gold portrait takes over.
+        ctx.save()
+        const release = easeWindow(p, .49, .88)
+        const rim = Math.min(bounds.width, bounds.height) * (.91 - .63 * pull + .54 * release)
+        ctx.globalAlpha = spiralOpacity
+        ctx.rotate(1.7 * pull + 1.2 * release)
+        for (let blade = 0; blade < 6; ++blade) {
+            ctx.rotate(Math.PI / 3)
+            ctx.beginPath()
+            ctx.arc(0, 0, rim, .04, .79)
+            ctx.lineWidth = Math.max(1, bounds.height * .044)
+            ctx.strokeStyle = blade % 2 ? ionColor : "#fff6cd"
+            ctx.stroke()
+            ctx.beginPath()
+            ctx.moveTo(rim + 1, 0)
+            ctx.lineTo(rim * 1.25, 0)
+            ctx.lineTo(rim * 1.16, 2.5)
+            ctx.closePath()
+            ctx.fillStyle = ionColor
+            ctx.fill()
+        }
+        ctx.rotate(-4 * p)
+        for (let arc = 0; arc < 3; ++arc) {
+            ctx.rotate(2 * Math.PI / 3)
+            ctx.beginPath()
+            ctx.arc(0, 0, rim * 1.29, .12, 1.64)
+            ctx.strokeStyle = "#fce0a9"
+            ctx.lineWidth = 1
+            ctx.stroke()
+        }
+        ctx.restore()
         ctx.rotate((-55 + 325 * p) * Math.PI / 180)
         const scale = (1.35 - 1.0 * pull) * Math.max(bounds.width, bounds.height) / 100
         ctx.scale(scale, scale)
@@ -191,6 +223,18 @@ Item {
         ctx.strokeStyle = "#b5fff2dc"
         ctx.lineCap = "round"
         ctx.stroke()
+        // Streaks are deterministic so both views show the same wave at the same age.
+        for (let i = 0; i < 24; ++i) {
+            const age = (p * 2.6 + i * .618) % 1
+            const x = -14 - age * (74 + i % 5 * 24)
+            const y = 8 + (i * 37) % 130 + Math.sin(i + age * 5) * 7
+            ctx.lineWidth = i % 3 ? 1.1 : 2.3
+            ctx.strokeStyle = Qt.alpha(i % 4 ? ionColor : gold, Math.sin(age * Math.PI) * .94)
+            ctx.beginPath()
+            ctx.moveTo(x, y)
+            ctx.lineTo(x - 4 - (i % 5) * 4, y + Math.sin(i * 4) * 3)
+            ctx.stroke()
+        }
         ctx.restore()
     }
 

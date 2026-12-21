@@ -47,6 +47,13 @@ struct ArmFeedback {
   Pose pose;
 };
 
+// SPR's optional, read-only vision report. No targeting or control fields.
+struct AimReport {
+  quint16 sequence;
+  quint8 robotId;
+  quint8 state; // 0 off, 1 searching, 2 detected, 3 locked, 4 fault
+};
+
 struct TerminalStatus {
   quint16 sequence = 0;
   quint16 acceptedSample = 0;
@@ -66,6 +73,7 @@ QByteArray encodeFeedback(const ArmFeedback &feedback);
 QByteArray encodeStatus(const TerminalStatus &status);
 std::optional<ArmCommand> decodeCommand(QByteArrayView frame);
 std::optional<ArmFeedback> decodeFeedback(QByteArrayView frame);
+std::optional<AimReport> decodeAimReport(QByteArrayView frame);
 
 // The serial stream may split or concatenate frames at any byte.
 class SampleDecoder {

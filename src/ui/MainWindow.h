@@ -244,6 +244,7 @@ private slots:
    * @param error 错误描述
    */
   void onMqttSwitchCompleted(bool success, const QString &error);
+  void syncHeavyPilotForm();
 
 private:
   // 初始化方法 (按调用顺序排列)

@@ -9,6 +9,7 @@ Item {
     property var controller: null
     property var game: null
     property var analyzer: null
+    property bool transforming: false
     property bool active: false
     property bool exchangeAvailable: false
     readonly property int seat: active ? (game?.currentRobotId ?? 0) : 0
@@ -51,8 +52,8 @@ Item {
         property: "progress"
         from: 0
         to: 1
-        duration: 730
-        easing.type: Easing.OutCubic
+        duration: 1050
+        easing.type: Easing.OutQuad
     }
     onActiveChanged: if (!active) entrance.stop()
 
@@ -71,7 +72,13 @@ Item {
         readonly property real input: !fresh ? 0 : gripper ? root.link.inputGripper : root.link.inputJoints[index]
         readonly property real feedback: !reported ? 0 : gripper ? root.link.robotGripper : root.link.robotJoints[index]
         spacing: 4
-        opacity: Math.min(1, Math.max(0, (root.progress - 0.07 * index) * 3))
+        readonly property real unfold: Math.min(1, Math.max(0,
+            (root.progress - .15 - .09 * Math.abs(index - 3)) * 3.2))
+        opacity: unfold
+        transform: Translate {
+            x: (3 - axis.index) * 23 * (1 - axis.unfold)
+            y: -12 * (1 - axis.unfold)
+        }
         Label {
             anchors.horizontalCenter: parent.horizontalCenter
             text: axis.gripper ? "夹爪" : "J" + (axis.index + 1)
@@ -115,8 +122,8 @@ Item {
         width: 508
         height: 200
         scale: Math.min(root.width / width, root.height / height)
-        opacity: root.progress
-        transform: Translate { y: 48 * (1 - root.progress) }
+        opacity: Math.min(1, root.progress * 3)
+        transform: Translate { y: 52 * Math.pow(1 - root.progress, 3) }
         Rectangle {
             x: 6
             y: 8
@@ -148,8 +155,10 @@ Item {
                     font.bold: true
                 }
                 Label {
-                    text: Format.heavyStatus(root.heavy)
-                    color: root.heavy.installedAt > 0 ? root.gold : "#dfedf6"
+                    objectName: "pilotHeavyFormStatus"
+                    text: root.transforming ? "变形中" : Format.heavyStatus(root.heavy)
+                    color: !root.transforming && root.heavy.installedAt > 0 ? root.gold
+                        : root.transforming || root.heavy.allowed === true ? root.accent : "#dfedf6"
                 }
                 Item { Layout.fillWidth: true }
                 Label {
@@ -177,10 +186,26 @@ Item {
                     Axis { width: 59 }
                 }
             }
-            Rectangle { x: 12; y: 123; width: 472; height: 1; color: "#435865" }
+            Rectangle {
+                anchors.horizontalCenter: parent.horizontalCenter
+                y: 123; width: 472 * Math.min(1, root.progress * 2)
+                height: 1; color: "#435865"
+            }
+            Repeater {
+                model: 2
+                Rectangle {
+                    required property int index
+                    visible: root.progress < 1
+                    x: 248 + (index ? 1 : -1) * root.progress * 240
+                    y: 2; width: 2; height: 121
+                    color: root.accent
+                    opacity: Math.sin(root.progress * Math.PI) * .77
+                }
+            }
             RowLayout {
                 x: 12
                 y: 124
+                opacity: Math.max(0, Math.min(1, (root.progress - .46) * 3))
                 height: 32
                 width: 472
                 spacing: 11
