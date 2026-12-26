@@ -30,12 +30,17 @@ Item {
                       from.b + (to.b - from.b) * fraction, 1)
     }
 
+    // Render ticks and the wall clock can differ by a frame on a view switch.
+    // Keep the same installation monotonic, even just after its last frame.
+    property double phaseStamp: -1
     function synchronize() {
         transformation.stop()
         const elapsed = installedAt > 0 ? Math.max(0, Date.now() - installedAt) : transitionDuration
-        phase = Math.min(1, elapsed / transitionDuration)
-        if (visible && installedAt > 0 && elapsed < transitionDuration) {
-            transformation.duration = Math.max(1, transitionDuration - Math.round(elapsed))
+        phase = Math.min(1, Math.max(phaseStamp === installedAt ? phase : 0,
+                                    elapsed / transitionDuration))
+        phaseStamp = installedAt
+        if (visible && installedAt > 0 && phase < 1) {
+            transformation.duration = Math.max(1, Math.round((1 - phase) * transitionDuration))
             transformation.start()
         }
     }

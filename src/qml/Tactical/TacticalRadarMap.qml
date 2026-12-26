@@ -887,7 +887,8 @@ Rectangle {
                 compact: !root.largeView
                 isBase: modelData.base
                 readonly property bool ownerRed: modelData.base ? modelData.red
-                    : (root.objectiveData[modelData.key + "OwnerRed"] ?? modelData.red)
+                    : (root.objectiveData[modelData.key + "ControllerRed"]
+                       ?? root.objectiveData[modelData.key + "OwnerRed"] ?? modelData.red)
                 teamColor: ownerRed ? root.redColor : root.blueColor
                 hp: root.objectiveData[modelData.key + "Hp"]
                 maxHp: (modelData.base ? root.gameDataContext?.redBaseMaxHealth

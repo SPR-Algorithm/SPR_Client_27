@@ -49,6 +49,7 @@ public:
     explicit GameResultWidget(QWidget *parent = nullptr);
 
     void showResult(GameResult result, WinReason reason = TimeUp);
+    GameResult displayedResult() const { return m_result; }
     void setResolutionViewport(const QSize &viewport);
     QSize resolutionViewport() const { return m_resolutionViewport; }
     static QSize designSize() { return QSize(1200, 800); }

@@ -50,6 +50,9 @@ popd
 :launch
 echo Opening the SPR client.
 set "PATH=%TOOLCHAIN%\bin;%PATH%"
+if not defined RM_BOOT_VIDEO if exist "%~dp0..\..\..\resources\videos\boot-hq.mp4" (
+  set "RM_BOOT_VIDEO=%~dp0..\..\..\resources\videos\boot-hq.mp4"
+)
 if not defined RM_BOOT_VIDEO if exist "%~dp0..\..\..\resources\videos\boot.mp4" (
   set "RM_BOOT_VIDEO=%~dp0..\..\..\resources\videos\boot.mp4"
 )

@@ -13,6 +13,7 @@
  */
 
 #include "LayoutConstants.h"
+#include <QElapsedTimer>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QMainWindow>
@@ -32,6 +33,7 @@ class QProgressBar;
 class QTimer;
 class QMediaPlayer;
 class QAudioOutput;
+class QSoundEffect;
 class QQuickWidget; // QML 嵌入组件
 class QMouseEvent;
 class QWheelEvent;
@@ -94,6 +96,7 @@ public:
   explicit MainWindow(QWidget *parent = nullptr);
 
   Q_INVOKABLE void toggleSettingsPanel();
+  Q_INVOKABLE bool activateDashboardAction(const QString &action);
   void showAfterStartup();
 
   /**
@@ -271,6 +274,12 @@ private:
   void updateSiloPanelVisibility(); // 统一同步飞镖面板的角色/阶段/模式可见性
 
   // --- 音频管理方法 ---
+  enum class Cue { Online, Switch, Confirm, Warning, Upgrade };
+  void playCue(Cue cue);
+  QHash<Cue, QSoundEffect *> m_consoleCues;
+  QElapsedTimer m_cueClock;
+  qreal m_effectVolume = 0.5;
+  bool m_secondaryWarmingUp = false;
   void setupAudio();                                 // 初始化音频系统
   void playBackgroundMusic(const QString &filePath); // 播放背景音乐
   void playSecondarySound(const QString &filePath,

@@ -77,9 +77,13 @@ Item {
         return events.concat(incoming).slice(0, limit)
     }
 
-    function resourceValue(value) {
-        return root.dashboard.economyReported ? Format.number(value) : "—"
-    }
+    readonly property color teamAccent: pageRoot.allyIsRed ? redAccent : blueAccent
+    readonly property color teamSurface: pageRoot.allyIsRed ? redSurface : blueSurface
+    property int inspectAge: -1
+    readonly property int plotHeight: Math.min(230, Math.max(0, Math.floor(battlefield.height
+        - (root.duel ? 138 : 362) - root.sideFooterHeight - 82)))
+    readonly property bool duel: !bases && !game?.hasControlPoints
+    readonly property var supplies: dashboard.logistics || ({})
 
     DashboardBackdrop {
         anchors.fill: parent
@@ -127,70 +131,93 @@ Item {
                 id: redRoster
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+                Layout.minimumHeight: root.bases ? 0 : Math.min(26 + robots.length * 112,
+                    battlefield.height - root.sideFooterHeight - 82 - (root.plotHeight >= 104 ? root.plotHeight : 0))
                 Layout.maximumHeight: root.bases ? Number.POSITIVE_INFINITY : 26 + robots.length * 112
                 blue: false
                 robots: root.dashboard.redRobots || []
             }
             Rectangle {
+                id: resources
+                objectName: "dashboardLogistics"
                 Layout.fillWidth: true
-                Layout.preferredHeight: root.sideFooterHeight
+                Layout.preferredHeight: root.bases ? root.sideFooterHeight : root.compact ? 110 : 139
                 opacity: root.phase(1160, 1480)
-                color: Qt.tint("#1c2934", Qt.alpha(root.redSurface, 0.41))
-                border.color: Qt.tint("#586871", Qt.alpha(root.redAccent, 0.50))
+                color: Qt.tint("#152430", Qt.alpha(root.teamSurface, .32))
+                border.color: Qt.tint("#586871", Qt.alpha(root.teamAccent, .56))
                 DashboardTitleBar {
                     id: logisticsHeader
                     x: 1; y: 1
                     width: parent.width - 2
-                    title: (root.pageRoot.allyIsRed ? "红方" : "蓝方") + "后勤"
-                    icon: "coin"
-                    topColor: Qt.tint("#3b4651", Qt.alpha(root.redSurface, .62))
+                    title: root.duel ? "步兵对抗" : (root.pageRoot.allyIsRed ? "红方" : "蓝方") + "后勤"
+                    icon: root.duel ? "recovery" : "coin"
+                    tint: root.teamAccent
+                    topColor: Qt.tint("#3b4651", Qt.alpha(root.teamSurface, .62))
                     bottomColor: "#22303a"
                 }
                 GridLayout {
-                        anchors.fill: parent
-                        anchors.topMargin: logisticsHeader.height + 6
-                        anchors.leftMargin: 8
-                        anchors.rightMargin: 8
-                        anchors.bottomMargin: 6
-                        columns: 2
-                        rowSpacing: 4
-                        columnSpacing: 4
-                        Repeater {
-                            model: ([
-                                ["当前金币", root.pageRoot.topStatus.allyRemainingEconomy],
-                                ["累计经济", root.pageRoot.topStatus.allyTotalEconomyObtained],
-                                ["科技等级", root.pageRoot.topStatus.allyTechLevel],
-                                ["加密等级", root.pageRoot.topStatus.allyEncryptionLevel]
-                            ]).slice(0, root.bases ? 4 : 2)
+                    anchors.fill: parent
+                    anchors.topMargin: logisticsHeader.height + 7
+                    anchors.leftMargin: 7
+                    anchors.rightMargin: 7
+                    anchors.bottomMargin: 7
+                    columns: 2
+                    rowSpacing: 4
+                    columnSpacing: 4
+                    Repeater {
+                        model: root.duel ? [
+                            ["命中回血", "50%", "recovery"], ["初始发弹量", 200, "ammo"]
+                        ] : [
+                            ["当前金币", root.supplies.available, "coin"],
+                            ["累计经济", root.supplies.earned, "analysis"],
+                            ["科技等级", root.supplies.tech, "tech"],
+                            ["加密等级", root.supplies.encryption, "lock"]
+                        ].slice(0, root.bases ? 4 : 2)
+                        Rectangle {
+                            id: tile
+                            required property var modelData
+                            required property int index
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            clip: true
+                            gradient: Gradient {
+                                GradientStop { position: 0; color: Qt.tint("#253442", Qt.alpha(root.teamSurface, .52)) }
+                                GradientStop { position: 1; color: "#15232d" }
+                            }
+                            border.color: Qt.alpha(root.teamAccent, .25)
                             Rectangle {
-                                id: tile
-                                required property var modelData
-                                Layout.fillWidth: true
-                                Layout.fillHeight: true
-                                radius: 2
-                                gradient: Gradient {
-                                    GradientStop { position: 0; color: "#303039" }
-                                    GradientStop { position: 1; color: "#18252e" }
-                                }
-                                border.color: "#66515b"
-                                Column {
-                                    x: 6
-                                    y: 6
-                                    spacing: root.compact ? 4 : 16
-                                    Text { text: tile.modelData[0]; font.pixelSize: 11; color: "#b0c0cb" }
-                                    Text {
-                                        text: root.resourceValue(tile.modelData[1])
-                                        font.family: "Bahnschrift"
-                                        font.pixelSize: Math.max(16, Math.min(23, Math.round(root.width * 0.0124)))
-                                        font.bold: true
-                                        color: "#ffffff"
-                                    }
+                                x: 0; width: 3; height: parent.height
+                                color: Qt.alpha(root.teamAccent, .68)
+                            }
+                            DashboardGlyph {
+                                anchors.right: parent.right
+                                anchors.bottom: parent.bottom
+                                anchors.margins: 6
+                                width: Math.min(parent.width * .25, parent.height * .48)
+                                height: width
+                                kind: tile.modelData[2]
+                                tint: root.teamAccent
+                                opacity: .30
+                            }
+                            Column {
+                                anchors.verticalCenter: parent.verticalCenter
+                                x: 10
+                                spacing: Math.max(0, Math.min(7, (tile.height - 38) / 3))
+                                Text { text: tile.modelData[0]; font.pixelSize: 11; color: "#c1d1db" }
+                                Text {
+                                    text: Format.number(tile.modelData[1])
+                                    font.family: "Bahnschrift"
+                                    font.pixelSize: Math.max(16, Math.min(25, Math.round(tile.height * .44)))
+                                    font.bold: true
+                                    color: tile.modelData[1] === undefined ? "#899cab" : "#ffffff"
                                 }
                             }
                         }
+                    }
                 }
             }
-            Item { Layout.fillHeight: true; visible: !root.bases }
+            ChangeLog { blue: false }
+            Plot { blue: false }
         }
 
         Item {
@@ -202,7 +229,7 @@ Item {
             readonly property int dartsHeight: root.bases ? (root.compact ? 40 : 47) : 0
             readonly property int briefMinimum: root.cameraPriority
                 ? (root.bases ? 163 : 118)
-                : (root.bases ? (root.compact ? 128 : 148) : (root.compact ? 90 : 100))
+                : (root.bases ? (root.compact ? 136 : 158) : (root.compact ? 90 : 100))
             readonly property real aspect: root.cameraPriority ? 16 / 9
                 : root.game ? root.game.fieldWidth / root.game.fieldHeight : 28 / 15
             readonly property real mapHeight: Math.max(0, Math.min((width - 10) / aspect + 30,
@@ -359,6 +386,8 @@ Item {
                 id: blueRoster
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+                Layout.minimumHeight: root.bases ? 0 : Math.min(26 + robots.length * 112,
+                    battlefield.height - root.sideFooterHeight - 82 - (root.plotHeight >= 104 ? root.plotHeight : 0))
                 Layout.maximumHeight: root.bases ? Number.POSITIVE_INFINITY : 26 + robots.length * 112
                 blue: true
                 robots: root.dashboard.blueRobots || []
@@ -372,7 +401,8 @@ Item {
                 border.color: "#557280"
                 radius: 2
             }
-            Item { Layout.fillHeight: true; visible: !root.bases }
+            ChangeLog { blue: true }
+            Plot { blue: true }
         }
 
     }
@@ -417,8 +447,7 @@ Item {
                 font.pixelSize: 12
             }
             Item { Layout.fillWidth: true }
-            KeyTip { keyText: "Tab"; label: "松开返回" }
-            KeyTip { keyText: "Esc"; label: "关闭战况" }
+            KeyTip { keyText: "Esc"; label: "返回"; action: "close" }
         }
         RowLayout {
             Layout.fillWidth: true
@@ -518,25 +547,154 @@ Item {
             anchors.leftMargin: Math.round(root.width * 0.034)
             anchors.rightMargin: root.margin
             spacing: root.compact ? 7 : 13
-            KeyTip { keyText: "Tab"; label: "按住看战况" }
-            KeyTip { keyText: "M"; label: "切换大地图" }
+            KeyTip { keyText: "Tab"; label: root.summary ? "返回" : "按住看战况"; action: "summary" }
+            KeyTip { visible: !root.summary; keyText: "M"; label: "大地图"; action: "map" }
+            KeyTip { visible: !root.summary; keyText: "P"; label: "选手端设置"; action: "settings" }
             KeyTip {
-                keyText: "P"; label: "选手端设置"
-                TapHandler { onTapped: root.pageRoot.mainWindowContext?.toggleSettingsPanel() }
+                visible: !root.summary
+                keyText: "Ctrl+Y"; label: root.cameraPriority ? "地图优先" : "图传优先"; action: "layout"
             }
-            KeyTip { keyText: "Ctrl+Y"; label: "地图 / 工业相机" }
-            KeyTip { keyText: "Ctrl+T"; label: "切换操作界面" }
+            KeyTip { visible: !root.summary; keyText: "Ctrl+T"; label: "操作界面"; action: "pilot" }
             Item { Layout.fillWidth: true }
             Text {
-                text: root.dashboard.statusFresh ? "裁判数据更新中" : "等待裁判数据"
-                color: root.dashboard.statusFresh ? "#a6dfc8" : "#e3bc83"
-                font.pixelSize: 10
+                visible: root.width >= 1130
+                text: root.dashboard.playerName || "等待选车"
+                color: root.teamAccent
+                font.pixelSize: 11
+                font.bold: true
             }
-            Text {
-                text: map.awaitingRadar ? "等待雷达" : "雷达 " + map.radarAgeMs + " ms"
-                color: map.staleRadar ? "#edc189" : "#afc7d5"
-                font.pixelSize: 10
+            LinkStatus {
+                live: Boolean(root.dashboard.statusFresh)
+                label: live ? "裁判在线" : root.dashboard.statusSeen ? "裁判中断" : "等待裁判"
             }
+            LinkStatus {
+                live: Boolean(root.dashboard.unitsFresh)
+                label: live ? "战况同步" : root.dashboard.unitsSeen ? "战况过期" : "等待战况"
+            }
+            LinkStatus {
+                live: !map.awaitingRadar && !map.staleRadar
+                label: map.awaitingRadar ? "等待雷达" : map.staleRadar ? "雷达过期" : "雷达 " + map.radarAgeMs + " ms 前"
+            }
+        }
+    }
+
+    // Use only the space left between the roster and the shared timeline.
+    component ChangeLog: Item {
+        id: log
+        required property bool blue
+        readonly property string sideKey: blue ? "blue" : "red"
+        readonly property color accent: blue ? root.blueAccent : root.redAccent
+        readonly property int capacity: Math.max(0, Math.min(12, Math.floor((height - 33) / 24)))
+        readonly property var changes: {
+            const history = root.dashboard.trend || []
+            const rows = []
+            for (let i = history.length - 1; i > 0 && rows.length < capacity; --i) {
+                const sample = history[i]
+                const prev = history[i - 1]
+                const diff = sample[sideKey] - prev[sideKey]
+                if (diff === 0 || prev.time - sample.time !== 1)
+                    continue
+                rows.push({clock: Math.floor(sample.time / 60) + ":" + ("0" + sample.time % 60).slice(-2),
+                           age: sample.time - history[history.length - 1].time,
+                           before: prev[sideKey], after: sample[sideKey], delta: diff})
+            }
+            return rows
+        }
+
+        readonly property int changeCount: changes.length
+        objectName: sideKey + "LeagueChanges"
+        Layout.fillHeight: true
+        Layout.fillWidth: true
+        visible: !root.bases
+        opacity: root.phase(1180, 1520)
+        Rectangle {
+            visible: log.capacity >= 2 && log.changeCount > 0
+            anchors.fill: parent
+            color: "#c711202c"
+            border.color: Qt.alpha(log.accent, .4)
+            DashboardTitleBar {
+                x: 1; y: 1; width: parent.width - 2
+                icon: "analysis"
+                title: root.duel ? "血量变化" : "控制度变化"
+                titleSize: 12
+                tint: log.accent
+                trailing: "按秒净值"
+                topColor: Qt.tint("#243342", Qt.alpha(log.accent, .16))
+            }
+            Column {
+                y: 29; x: 6
+                width: parent.width - 12
+                Repeater {
+                    model: log.changes
+                    Rectangle {
+                        id: entry
+                        required property var modelData
+                        required property int index
+                        readonly property color tint: modelData.delta > 0 ? "#86e1d1" : "#ffad90"
+                        height: Math.min(32, (log.height - 33) / Math.max(1, log.changes.length))
+                        width: log.width - 12
+                        color: root.inspectAge === modelData.age ? Qt.alpha(log.accent, .23)
+                            : index % 2 === 0 ? "#15232e" : "transparent"
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 4; anchors.rightMargin: 4
+                            spacing: 3
+                            Text {
+                                text: entry.modelData.clock
+                                font.family: "Bahnschrift"; font.pixelSize: 11
+                                color: "#a1b6c7"
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                horizontalAlignment: Text.AlignHCenter
+                                font.pixelSize: 12; color: "#d7e7f3"
+                                text: entry.modelData.before + "  →  " + entry.modelData.after
+                            }
+                            Text {
+                                Layout.minimumWidth: 32
+                                horizontalAlignment: Text.AlignRight
+                                font.family: "Bahnschrift"; font.pixelSize: 13; font.bold: true
+                                color: entry.tint
+                                text: (entry.modelData.delta > 0 ? "+" : "") + entry.modelData.delta
+                            }
+                        }
+                        HoverHandler {
+                            onHoveredChanged: root.inspectAge = hovered ? entry.modelData.age : -1
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    component Plot: LeagueHistory {
+        visible: last >= 1 && root.plotHeight >= 104 && !root.bases
+        Layout.fillWidth: true
+        Layout.preferredHeight: root.plotHeight
+        Layout.minimumHeight: root.plotHeight
+        duel: root.duel
+        fresh: Boolean(root.dashboard.unitsFresh && root.dashboard.statusFresh)
+        samples: root.dashboard.trend || []
+        cursorAge: root.inspectAge
+        onInspect: age => root.inspectAge = age
+        opacity: root.phase(1150, 1510)
+    }
+
+    component LinkStatus: Row {
+        id: link
+        required property bool live
+        required property string label
+        spacing: 5
+        Rectangle {
+            anchors.verticalCenter: parent.verticalCenter
+            width: 6; height: 6; radius: 3
+            color: link.live ? "#80ebc1" : "#f1be78"
+            Behavior on color { ColorAnimation { duration: 160 } }
+        }
+        Text {
+            text: link.label
+            color: link.live ? "#c0d5df" : "#ffcf93"
+            font.pixelSize: 11
         }
     }
 
@@ -546,17 +704,38 @@ Item {
         x: distance * (1 - progress)
     }
 
-    component KeyTip: Row {
+    component KeyTip: Rectangle {
         id: hint
-        property string keyText
-        property string label
-        spacing: 4
-        Rectangle {
-            width: buttonText.implicitWidth + 8; height: 17
-            color: "#243744"; border.color: "#587484"; radius: 2
-            Text { id: buttonText; anchors.centerIn: parent; text: hint.keyText; color: "#e7eff5"; font.pixelSize: 10 }
+        required property string keyText
+        required property string label
+        required property string action
+        objectName: "dashboardAction_" + action
+        implicitWidth: keyRow.implicitWidth + 12
+        implicitHeight: root.compact ? 22 : 26
+        radius: 3
+        color: pressed.pressed ? Qt.alpha(root.teamAccent, .32)
+             : hovered.hovered ? Qt.alpha(root.teamAccent, .18) : "#432b414f"
+        border.color: hovered.hovered ? root.teamAccent : "#375b7586"
+        Behavior on color { ColorAnimation { duration: 100 } }
+        HoverHandler { id: hovered; cursorShape: Qt.PointingHandCursor }
+        TapHandler {
+            id: pressed
+            onTapped: root.pageRoot.mainWindowContext?.activateDashboardAction(hint.action)
         }
-        Text { anchors.verticalCenter: parent.verticalCenter; text: hint.label; color: "#b7c9d8"; font.pixelSize: 10 }
+        Row {
+            id: keyRow
+            anchors.centerIn: parent
+            spacing: 6
+            Text {
+                text: hint.keyText
+                color: root.teamAccent
+                font.family: "Bahnschrift"
+                font.pixelSize: 12
+                font.bold: true
+                anchors.verticalCenter: parent.verticalCenter
+            }
+            Text { text: hint.label; color: hovered.hovered ? "white" : "#c4d4df"; font.pixelSize: 11 }
+        }
     }
 
     component Caption: Text {
@@ -820,7 +999,7 @@ Item {
     component Timeline: Item {
         id: timeline
         property bool expanded: false
-        readonly property int rowHeight: root.compact ? 17 : 21
+        readonly property int rowHeight: !expanded && root.compact && height < 95 ? 14 : root.compact ? 17 : 21
         readonly property int capacity: Math.max(0, Math.floor((height - (expanded ? 5 : 27)) / rowHeight))
         readonly property var entries: root.eventRows(capacity)
         // Key the pulse to a new event, not a changing clock or a refresh of the model.

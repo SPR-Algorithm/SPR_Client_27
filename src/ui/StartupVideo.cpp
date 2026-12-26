@@ -24,9 +24,10 @@ void StartupVideo::play() {
     m_window.showAfterStartup();
     return;
   }
-  const QString videoPath = qEnvironmentVariable(
-      "RM_BOOT_VIDEO",
-      QCoreApplication::applicationDirPath() + QStringLiteral("/resources/videos/boot.mp4"));
+  const QString folder = QCoreApplication::applicationDirPath() + QStringLiteral("/resources/videos/");
+  const QString enhanced = folder + QStringLiteral("boot-hq.mp4");
+  const QString videoPath = qEnvironmentVariable("RM_BOOT_VIDEO",
+      QFileInfo(enhanced).isReadable() ? enhanced : folder + QStringLiteral("boot.mp4"));
   const QFileInfo videoFile(videoPath);
   if (!videoFile.isFile() || !videoFile.isReadable()) {
     m_window.showAfterStartup();
@@ -77,7 +78,9 @@ void StartupVideo::paintEvent(QPaintEvent *) {
     painter.fillRect(rect(), QColor("#101820"));
     return;
   }
+  painter.setRenderHint(QPainter::SmoothPixmapTransform);
   QVideoFrame::PaintOptions options;
+  options.aspectRatioMode = Qt::KeepAspectRatio;
   options.backgroundColor = Qt::black;
   m_frame.paint(&painter, rect(), options);
   if (m_playingIntro) {

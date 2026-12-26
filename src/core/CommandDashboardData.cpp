@@ -102,11 +102,25 @@ void GameData::resetDashboardSeat(bool teamChanged) {
     m_moduleStatus.clear();
     emit moduleListChanged();
   }
+  m_dashboardHpAt = 0;
   m_dashboardHeatAt = 0;
   m_dashboardHeatPenaltyUntil = 0;
   if (uses2027Protocol())
     resetDashboardRespawn();
   if (teamChanged) {
+    m_dashboardLogistics.clear();
+    // Signed progress and control codes are relative to the previous seat.
+    if (uses2027Protocol()) {
+      for (auto it = m_territoryStatus.begin(); it != m_territoryStatus.end();) {
+        if (it.key().endsWith("ProgressSec") || it.key().endsWith("Control") ||
+            it.key().endsWith("FortressRemainingSec") || it.key().endsWith("ControllerRed"))
+          it = m_territoryStatus.erase(it);
+        else
+          ++it;
+      }
+      m_allyFortressOccupationSec = 0;
+      m_enemyFortressOccupationSec = 0;
+    }
     m_dashboardAmmo.clear();
     m_dashboardSentry.clear();
     m_dashboardPreviousEconomy = -1;
@@ -128,6 +142,7 @@ void GameData::resetDashboardRespawn() {
 
 void GameData::resetDashboardRound() {
   resetDashboardSeat(true);
+  m_territoryStatus.clear();
   m_dashboardReadings.clear();
   m_dashboardUnitsAt = 0;
   m_dashboardMaxHeat.clear();
@@ -140,8 +155,10 @@ void GameData::resetDashboardRound() {
   if (currentHeavyChanged)
     emit myRobotUpdated();
   if (uses2027Protocol()) {
-    for (auto &robot : m_robots)
+    for (auto &robot : m_robots) {
       robot.hasTabGlobalSnapshot = false;
+      robot.buffs.clear();
+    }
   }
 }
 
@@ -165,19 +182,23 @@ void GameData::recordDashboardUnits(const robomaster::GlobalUnitStatus &data) {
   save("blueOutpostHp", data.has_enemy_outpost_health(), data.enemy_outpost_health());
 
   if (tracksHeavyInstallation() && matchProfile() == RM::MatchProfile::Rmuc2027) {
-    const int allyId = red ? 1 : 101;
-    for (const int id : {1, 101}) {
-      auto &heavy = m_dashboardHeavy[id];
-      const qint64 sign = id == allyId ? 1 : -1;
-      if (data.has_base_health() && data.has_enemy_base_health()) {
-        const qint64 deficit = sign * (qint64(data.enemy_base_health()) - data.base_health());
-        heavy.peakBaseDeficit = qMax(heavy.peakBaseDeficit, deficit);
-      }
-      if (data.has_total_cp_ally() && data.has_total_cp_enemy()) {
-        const qint64 deficit = sign * (qint64(data.total_cp_enemy()) - data.total_cp_ally());
-        heavy.peakControlDeficit = qMax(heavy.peakControlDeficit, deficit);
-      }
-    }
+    // Optional fields may arrive in different packets. Never substitute zero
+    // for a missing opponent reading, or carry a peak across rounds.
+    auto recordPeak = [this](const QString &metric, auto member) {
+      const auto r = m_dashboardReadings.value("red" + metric);
+      const auto b = m_dashboardReadings.value("blue" + metric);
+      if (!r.isValid() || !b.isValid())
+        return;
+      const qint64 diff = b.toLongLong() - r.toLongLong();
+      auto &redPeak = m_dashboardHeavy[1].*member;
+      auto &bluePeak = m_dashboardHeavy[101].*member;
+      redPeak = qMax(redPeak, diff);
+      bluePeak = qMax(bluePeak, -diff);
+    };
+    if (data.has_base_health() || data.has_enemy_base_health())
+      recordPeak("BaseHp", &HeavyDashboardState::peakBaseDeficit);
+    if (data.has_total_cp_ally() || data.has_total_cp_enemy())
+      recordPeak("Control", &HeavyDashboardState::peakControlDeficit);
     refreshDashboardHeavyUnlocks();
   }
 
@@ -196,6 +217,26 @@ void GameData::recordDashboardUnits(const robomaster::GlobalUnitStatus &data) {
     m_dashboardReadings.insert(ally + "Health", allyHp);
     m_dashboardReadings.insert(enemy + "Health", enemyHp);
   }
+  // Retain one official sample per match second. Do not synthesize a pair
+  // from a new reading on one side and an old reading on the other.
+  const bool duel = matchProfile() == RM::MatchProfile::Rmul1v1;
+  const bool paired = duel ? data.robot_health_size() == slotsPerSide * 2 :
+      matchProfile() == RM::MatchProfile::Rmul3v3 && data.has_total_cp_ally() && data.has_total_cp_enemy();
+  if (paired && getCurrentStage() == GameStage::BATTLE && !is_paused() &&
+      m_dashboardStatusAt && QDateTime::currentMSecsSinceEpoch() - m_dashboardStatusAt <= dashboardPacketTimeoutMs) {
+    const int tick = m_gameState.gameTime;
+    auto samples = m_dashboardReadings.value("trend").toList();
+    if (!samples.isEmpty() && tick > samples.last().toMap().value("time").toInt())
+      samples.clear();
+    if (!samples.isEmpty() && tick == samples.last().toMap().value("time").toInt())
+      samples.removeLast();
+    while (!samples.isEmpty() && samples.first().toMap().value("time").toInt() - tick > 60)
+      samples.removeFirst();
+    samples.append(QVariantMap{{"time", tick},
+                               {"red", m_dashboardReadings.value(duel ? "redHealth" : "redControl")},
+                               {"blue", m_dashboardReadings.value(duel ? "blueHealth" : "blueControl")}});
+    m_dashboardReadings.insert("trend", samples);
+  }
   for (int i = 0; i < qMin(slotsPerSide, data.robot_bullets_size()); ++i) {
     const int id = (red ? 0 : 100) + RM::globalUnitSlots2027[i];
     if (data.robot_bullets(i) < 0) {
@@ -207,7 +248,8 @@ void GameData::recordDashboardUnits(const robomaster::GlobalUnitStatus &data) {
     reading.second = qMax(reading.second, reading.first);
   }
   if (data.robot_health_size() == slotsPerSide * 2 || data.has_total_cp_ally() ||
-      data.has_total_damage_ally() || data.has_base_health()) {
+      data.has_total_cp_enemy() || data.has_total_damage_ally() ||
+      data.has_total_damage_enemy() || data.has_base_health() || data.has_enemy_base_health()) {
     m_dashboardUnitsAt = QDateTime::currentMSecsSinceEpoch();
   }
 }
@@ -293,17 +335,20 @@ void GameData::recordDashboardInjury(const robomaster::RobotInjuryStat &data) {
 }
 
 void GameData::updateDashboardSentry(const robomaster::SentryStatusSync &data) {
-  if (!uses2027Protocol() || !data.has_posture_id() ||
-      data.posture_id() < 1 || data.posture_id() > 3)
+  if (!uses2027Protocol() || data.ByteSizeLong() == 0 ||
+      (data.has_posture_id() && (data.posture_id() < 1 || data.posture_id() > 3)))
     return;
   const int previous = m_dashboardSentry.value("mode").toInt();
-  if (previous && previous != int(data.posture_id()) && m_gameState.gameProgress == GameStage::BATTLE)
-    m_dashboardSentry.insert("changedAt", m_gameState.gameTime);
-  m_dashboardSentry.insert("mode", data.posture_id());
+  if (data.has_posture_id()) {
+    if (previous && previous != int(data.posture_id()) && getCurrentStage() == GameStage::BATTLE)
+      m_dashboardSentry.insert("changedAt", m_gameState.gameTime);
+    m_dashboardSentry.insert("mode", data.posture_id());
+  }
   if (data.has_is_weakened())
     m_dashboardSentry.insert("weakened", data.is_weakened());
   if (data.has_is_powered())
     m_dashboardSentry.insert("powered", data.is_powered());
+  emitDataChanged();
 }
 
 bool GameData::tracksHeavyInstallation() const {
@@ -350,6 +395,8 @@ void GameData::markDashboardHeavyInstalled(int robotId, int animationAgeMs) {
   heavy.permission = 1;
   heavy.installedAtMs = QDateTime::currentMSecsSinceEpoch() -
       qBound(0, animationAgeMs, heavyTransitionMs);
+  if (animationAgeMs < heavyTransitionMs && (robotId < 100) == (m_currentRobotId < 100))
+    emit heavyUpgradeConfirmed();
   if (robotId == m_currentRobotId)
     emit myRobotUpdated();
   emitDataChanged();
@@ -475,10 +522,15 @@ QVariantMap GameData::dashboardData() const {
       card.insert("aimState", m_aimReadings.value(id).state);
     if (slot == 1 && red == redPerspective)
       card.insert(QStringLiteral("heavy"), dashboardHeavyState(id));
-    if (slot != 6 && (robot.hasTabGlobalSnapshot || currentHeat)) {
-      card.insert("hp", robot.hasTabGlobalSnapshot ? robot.tabGlobalCurrentHP : robot.currentHP);
+    const bool currentHp = ownSeat && m_dashboardHpAt > 0 &&
+        now - m_dashboardHpAt <= dashboardPacketTimeoutMs;
+    if (slot != 6 && (robot.hasTabGlobalSnapshot || currentHp)) {
+      // Both sources write currentHP. A heat-only patch carries no HP sample.
+      card.insert("hp", robot.currentHP);
       if (robot.tabStaticConnected && robot.maxHP > 0)
         card.insert("maxHp", qMax(robot.maxHP, robot.currentRoundMaxHP));
+      else if (matchProfile() == RM::MatchProfile::Rmul1v1 && slot == 3)
+        card.insert("maxHp", 200);
     }
     if (slot != 6 && robot.tabStaticConnected) {
       if (robot.maxPower > 0)
@@ -498,14 +550,15 @@ QVariantMap GameData::dashboardData() const {
       card.insert("maxHeat", m_dashboardMaxHeat.value(id));
       card.insert("heatPenalty", now < m_dashboardHeatPenaltyUntil);
     }
-    if (ownSeat && battle && m_dashboardRespawn.value("is_pending_respawn").toBool()) {
+    if (ownSeat && battle && matchProfile() != RM::MatchProfile::Rmul1v1 &&
+        m_dashboardRespawn.value("is_pending_respawn").toBool()) {
       const int total = m_dashboardRespawn.value("total_respawn_progress").toInt();
       if (total > 0) {
         card.insert("respawnTotal", total);
         card.insert("respawnLeft", total - qBound(0, m_dashboardRespawn.value("current_respawn_progress").toInt(), total));
       }
     }
-    if (slot == 7 && red == redPerspective && !m_dashboardSentry.isEmpty()) {
+    if (slot == 7 && red == redPerspective && m_dashboardSentry.contains("mode")) {
       QVariantMap sentry = m_dashboardSentry;
       if (sentry.contains("changedAt")) {
         const int elapsed = qMax(0, sentry.take("changedAt").toInt() - m_gameState.gameTime);
@@ -539,6 +592,10 @@ QVariantMap GameData::dashboardData() const {
   result.insert("leadText", leadText);
   result.insert("leadReason", reason);
   result.insert("statusFresh", statusFresh);
+  result.insert("statusSeen", m_dashboardStatusAt > 0);
+  result.insert("unitsFresh", unitsFresh);
+  result.insert("unitsSeen", m_dashboardUnitsAt > 0);
+  result.insert("logistics", m_dashboardLogistics);
   result.insert("redDarts", m_dashboardRedDarts);
   result.insert("blueDarts", m_dashboardBlueDarts);
   if (now - m_dashboardInjuryAt <= dashboardNoticeTimeoutMs)

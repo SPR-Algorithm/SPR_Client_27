@@ -54,6 +54,7 @@
         <file>Tactical/DashboardHealthWing.qml</file>
         <file>Tactical/DashboardHeavyEffects.qml</file>
         <file>Tactical/DashboardMatchHeader.qml</file>
+        <file>Tactical/LeagueHistory.qml</file>
         <file>Tactical/DashboardRobotCard.qml</file>
         <file>Tactical/DashboardEffectBadge.qml</file>
         <file>Tactical/DashboardSummaryTable.qml</file>

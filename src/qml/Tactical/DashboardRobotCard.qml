@@ -178,6 +178,7 @@ Rectangle {
 
         Text {
             objectName: "heavyCardTitle"
+            Layout.minimumWidth: implicitWidth
             Layout.fillWidth: true
             text: Format.heavyName(root.blue, root.heavyHero)
             textFormat: Text.RichText
@@ -236,18 +237,21 @@ Rectangle {
                 Layout.fillWidth: true
                 text: root.posture !== "" ? "○ " + root.posture
                     + (root.robot.sentry.powered ? "  强化" : root.robot.sentry.weakened ? "  弱化" : "")
-                    + (root.robot.sentry.cooldown > 0 ? "  ≈" + root.robot.sentry.cooldown + "s" : "")
-                    : root.aerial ? "— 单机状态未上报"
+                    + (root.robot.sentry.cooldown > 0 ? " ≈" + root.robot.sentry.cooldown + "s" : "")
+                    : root.aerial ? (root.width < 210 ? "单机待上报" : "— 单机状态未上报")
                     : root.invincible ? "护盾保护"
                     : root.reviving ? "复活读条"
                     : root.robot.hp === 0 ? "◇ 战亡"
-                    : root.showsHeavyForm ? "◇ " + (root.heavyMotion?.transforming ? "变形中" : Format.heavyStatus(root.robot.heavy))
+                    : root.showsHeavyForm ? (root.splitHeavyHeader ? "" : "◇ ")
+                        + (root.heavyMotion?.transforming ? "变形中"
+                           : root.splitHeavyHeader && root.robot.heavy?.allowed && !root.heavyHero
+                           ? "可安装" : Format.heavyStatus(root.robot.heavy))
                     : root.robot.hp !== undefined ? "○ 在场" : "— 待上报"
                 color: root.robot.hp === 0 && !root.reviving ? "#ffb09e"
                     : root.reviving || root.invincible ? root.fillColor
                     : root.heavyHero ? Format.heavyGold()
                     : root.robot.heavy?.allowed === true ? Format.heavyAccent(root.blue) : "#ccdae4"
-                font.pixelSize: root.fontSize - 1
+                font.pixelSize: root.width < 200 ? 11 : root.fontSize - 1
                 elide: Text.ElideRight
             }
         }

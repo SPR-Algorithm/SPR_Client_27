@@ -28,7 +28,7 @@
 | `resources/crosshair/**` | 可发布 | 已按素材台账中的固定快照批准公开。 |
 | `resources/icons/**` | 可发布 | 已按素材台账中的固定快照批准公开。 |
 | `resources/images/**` | 可发布 | 来自上游公开快照。SPR 角色矢量图依据仓库内的上游头像绘制。2027 地图单独适用下方许可。 |
-| `resources/sounds/**` | 可发布 | 已按素材台账中的固定快照批准公开。 |
+| `resources/sounds/**` | 可发布 | 保留原有 31 项，另含下方记录的 5 个指挥屏短音。 |
 | `resources/sundry_icon.png` | 可发布 | 已按素材台账中的固定快照批准公开。 |
 | `sim/server/static/minimap_bg.png` | 可发布 | 已按素材台账中的固定快照批准公开。 |
 | `resources/images-2-*`、`tmp_*.png` | 排除公开发行 | 重复资源、抽取结果或临时对比图，不属于正式发行内容。 |
@@ -44,6 +44,20 @@
 
 文件完整性检查和再分发授权是两项独立要求。新增 MOV、M4A 或音频时，应人工复核 `title`、
 `comment`、`location`、`device`、`creation_time` 等元数据，清理隐私后保留原始授权证据。
+
+## 2027 指挥屏短音
+
+2026-12-26 为 SPR 客户端制作。使用 OpenAI Sound 生成合成电子音，输入仅为对短脉冲、确认音、警示音和机械升调等听感的文字描述。未使用外部游戏样本、已有音乐、赛事录音或人声。对生成的音效分段、裁切、调音、调整电平并做首尾淡入淡出，最终保存为单声道 48 kHz、16 位 PCM WAV。
+
+| 路径 | 用途 |
+| --- | --- |
+| `resources/sounds/console/online.wav` | 进入指挥屏 |
+| `resources/sounds/console/switch.wav` | 切换界面 |
+| `resources/sounds/console/confirm.wav` | 选车确认 |
+| `resources/sounds/console/warn.wav` | 比赛暂停 |
+| `resources/sounds/console/upgrade.wav` | 本队重装安装成功 |
+
+来源依据见 [OpenAI 使用条款的内容归属条款](https://openai.com/policies/terms-of-use/)和[服务条款](https://openai.com/policies/service-terms/)。在适用法律允许的范围内，用户享有生成输出的权利。这里使用的是非语音合成音效。上述五项按本清单的公开素材范围随项目再分发，保留本来源说明。原始生成文件和本地片头增强视频均不进入公开快照。
 
 ## 新增素材登记
 

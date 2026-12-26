@@ -1,4 +1,11 @@
 <RCC>
+    <qresource prefix="/console">
+        <file alias="online.wav">resources/sounds/console/online.wav</file>
+        <file alias="switch.wav">resources/sounds/console/switch.wav</file>
+        <file alias="confirm.wav">resources/sounds/console/confirm.wav</file>
+        <file alias="warn.wav">resources/sounds/console/warn.wav</file>
+        <file alias="upgrade.wav">resources/sounds/console/upgrade.wav</file>
+    </qresource>
     <qresource prefix="/images">
         <file alias="rune_tab/rune_tab_red.png">resources/images/rune_tab/rune_tab_red.png</file>
         <file alias="rune_tab/key_able.png">resources/images/rune_tab/key_able.png</file>

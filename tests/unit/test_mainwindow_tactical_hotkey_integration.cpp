@@ -267,6 +267,17 @@ private slots:
                 childStackIndex(clientTarget, timedPopup));
   }
 
+  void testConsoleSoundAssets() {
+    for (const QString &cue : {"online", "switch", "confirm", "warn", "upgrade"}) {
+      QFile wav(":/console/" + cue + ".wav");
+      QVERIFY(wav.open(QIODevice::ReadOnly));
+      const auto header = wav.read(44);
+      QCOMPARE(header.left(4), QByteArray("RIFF"));
+      QCOMPARE(header.mid(8, 4), QByteArray("WAVE"));
+      QVERIFY(wav.size() > 44 && wav.size() <= 96044);
+    }
+  }
+
   void test2027DashboardOnTheMainWindow() {
     qunsetenv("RM_START_VIEW");
     qputenv("RM_MATCH_PROFILE", "rmuc2027");
@@ -326,7 +337,9 @@ private slots:
       data.set_total_cp_enemy(bluePoints);
       data.set_total_damage_ally(2840);
       data.set_total_damage_enemy(2840);
-      for (const int hp : {290, infantryHp, 126, 310, 261, 215, 105, 360})
+      const int opposingHp = game->matchProfile() == RM::MatchProfile::Rmul1v1
+          ? 200 - 11 * ((109 - game->getGameTime()) / 10) : 215;
+      for (const int hp : {290, infantryHp, 126, 310, 261, opposingHp, 105, 360})
         data.add_robot_health(hp);
       for (const int ammo : {18, 134, 152, 260})
         data.add_robot_bullets(ammo);
@@ -496,6 +509,33 @@ private slots:
     QTRY_VERIFY(timeline->property("capacity").toInt() > 4);
     capture("04-blue-leading.png");
 
+    auto clickItem = [&](const QString &key) {
+      auto *item = findVisualItem(page, key);
+      QVERIFY(item && item->isVisible());
+      QTest::mouseClick(screen, Qt::LeftButton, Qt::NoModifier,
+                        item->mapToScene(item->boundingRect().center()).toPoint());
+    };
+    QVERIFY(!window.activateDashboardAction("invalid"));
+    clickItem("dashboardAction_summary");
+    QTRY_VERIFY(page->property("commandSummaryMode").toBool());
+    clickItem("dashboardAction_close");
+    QTRY_VERIFY(!page->property("commandSummaryMode").toBool());
+    clickItem("dashboardAction_layout");
+    QTRY_VERIFY(page->property("videoPrimary").toBool());
+    clickItem("dashboardAction_layout");
+    QTRY_VERIFY(!page->property("videoPrimary").toBool());
+    robomaster::GameStatus pause;
+    pause.set_is_paused(true);
+    game->updateGameStatus(pause);
+    auto *phaseLabel = findVisualItem(page, "dashboardPhase");
+    QVERIFY(phaseLabel);
+    QTRY_VERIFY(phaseLabel->property("text").toString().contains(QStringLiteral("比赛暂停")));
+    capture("28-pause.png");
+    pause.set_is_paused(false);
+    game->updateGameStatus(pause);
+    stage(4, 98);
+    units(126, 148, 174);
+
     sendKey(QEvent::KeyPress, Qt::Key_Tab);
     QTRY_VERIFY(page->property("commandSummaryMode").toBool());
     QTRY_VERIFY(visibleRosterHeight() > 350);
@@ -640,6 +680,10 @@ private slots:
       QTRY_VERIFY(currentMap() && currentMap()->width() > size.width() * 0.56);
       QTRY_VERIFY(currentMap()->height() >= size.height() * 0.47);
       if (size.width() == 1280) {
+        // Opening the large map destroys the earlier dashboard loader.
+        const auto *compactTimeline = findVisualItem(page, "commandBattlefieldTimeline");
+        QVERIFY(compactTimeline);
+        QTRY_VERIFY(compactTimeline->property("capacity").toInt() >= 4);
         capture("12-720p.png");
         sendKey(QEvent::KeyPress, Qt::Key_Tab);
         QTRY_VERIFY(visibleRosterHeight() >= 300);
@@ -657,7 +701,23 @@ private slots:
     QTRY_VERIFY(currentMap()->property("viewMirrored").toBool());
     QCOMPARE(game->dashboardData().value("redOutpostHp").toInt(), 500);
     QCOMPARE(game->dashboardData().value("blueBaseHp").toInt(), 7260);
+    robomaster::GlobalLogisticsStatus blueSupplies;
+    blueSupplies.set_remaining_economy(380);
+    blueSupplies.set_tech_level(2);
+    game->updateGlobalLogisticsStatus(blueSupplies);
+    robomaster::GlobalUnitStatus control;
+    control.set_outpost_status(2);
+    control.set_outpost_health(0);
+    game->updateGlobalUnitStatus(control);
+    auto *wing = findVisualItem(page, "redDashboardHealth");
+    QVERIFY(wing);
+    QTRY_VERIFY(wing->property("outpostState").toString().contains(QStringLiteral("蓝方临时控制")));
     capture("11-blue-view.png");
+    if (!screenshotDir.isEmpty()) {
+      QTRY_VERIFY_WITH_TIMEOUT(!game->dashboardData().value("statusFresh").toBool(), 4000);
+      QTRY_VERIFY(label().contains(QStringLiteral("上次数据")));
+      capture("29-link-stale.png");
+    }
     if (!screenshotDir.isEmpty()) {
       seekEntrance(675);
       capture("startup-07-blue-view.png", false, 60);
@@ -671,11 +731,31 @@ private slots:
       robomaster::RobotStaticStatus data;
       data.set_robot_id(3);
       data.set_connection_state(1);
-      data.set_max_health(250);
+      data.set_max_health(profile == RM::MatchProfile::Rmul1v1 ? 200 : 250);
       game->updateRobotStaticStatus(data);
       data.set_robot_id(103);
       game->updateRobotStaticStatus(data);
-      units(162, 148, 174);
+      const bool duel = profile == RM::MatchProfile::Rmul1v1;
+      for (int i = 0; i <= 45; ++i) {
+        stage(4, 109 - i);
+        units(248 - 2 * i - (i / 15) * 10, 545 - i, 200 - 12 * (i / 9) + 6 * (i / 11));
+      }
+      auto *plot = findVisualItem(page, "redLeagueHistory");
+      QVERIFY(plot);
+      QTRY_VERIFY(plot->isVisible() && plot->height() >= 104);
+      auto *changes = findVisualItem(page, "redLeagueChanges");
+      QVERIFY(changes);
+      QTRY_VERIFY(changes->property("changeCount").toInt() > 0);
+      if (!duel) {
+        const auto *hint = findVisualItem(page, "redLeagueHint");
+        QVERIFY(hint);
+        units(128, 500, 164);
+        QTRY_VERIFY(hint->property("text").toString().contains("33%"));
+        units(100, 500, 174);
+        QTRY_VERIFY(hint->property("text").toString().contains("50%"));
+      } else {
+        units(162, 148, 174);
+      }
       QTRY_VERIFY(page->property("commandDashboardActive").toBool());
       const int cards = profile == RM::MatchProfile::Rmul3v3 ? 3 : 1;
       QCOMPARE(game->dashboardData().value("redRobots").toList().size(), cards);
@@ -747,11 +827,23 @@ private slots:
     units(148, 180, 100);
     game->processRobotRespawnStatusMap({{"is_pending_respawn", true}, {"total_respawn_progress", 10},
                                       {"current_respawn_progress", 4}});
-    stage(5, 0, 2);
+    stage(5, 0);
+    auto *result = window.findChild<GameResultWidget *>();
+    QVERIFY(result && !result->isVisible());
+    QCOMPARE(game->determineWinner(), quint8(255));
+    QTRY_VERIFY(label().contains(QStringLiteral("等待裁判结算")));
+    robomaster::GameStatus verdict;
+    verdict.set_game_result(2);
+    game->updateGameStatus(verdict);
+    QTRY_VERIFY(result->isVisible());
+    QCOMPARE(result->displayedResult(), GameResultWidget::BlueWin);
+    verdict.Clear();
+    verdict.set_end_reason(2);
+    game->updateGameStatus(verdict);
+    QTRY_VERIFY(label().contains(QStringLiteral("控制度")));
     QVERIFY(game->robotRespawnStatus().isEmpty());
     QTRY_VERIFY(label().contains(QStringLiteral("蓝方获胜")));
-    auto *result = window.findChild<GameResultWidget *>();
-    QTRY_VERIFY(result && result->isVisible());
+    QTRY_VERIFY(result->isVisible());
     if (!screenshotDir.isEmpty())
       QTest::qWait(2400);
     capture("10-settlement.png", true);
@@ -1065,6 +1157,11 @@ private slots:
       QCOMPARE(formStatus->property("text").toString(), QStringLiteral("变形中"));
       QCOMPARE(engineer->opacity(), 1.0);
       QVERIFY(!effect->property("hero").toBool());
+      // Switching pages must not rewind an animation when the scene clock
+      // is one frame ahead of wall time.
+      effect->setProperty("phase", 0.30);
+      QVERIFY(QMetaObject::invokeMethod(effect, "synchronize"));
+      QVERIFY(effect->property("phase").toDouble() >= 0.30);
       QTRY_VERIFY(hero->opacity() > 0);
       QVERIFY(hero->opacity() < 1.0 && engineer->opacity() > 0);
       capture(name + "-heavy-wave");

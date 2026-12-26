@@ -11,6 +11,11 @@ function(rm26_add_qt_test test_name target_name)
             "PATH=path_list_prepend:$<TARGET_FILE_DIR:RoboMasterClient2025>"
             "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"
         )
+        # Qt's offscreen plugin does not discover installed Windows fonts.
+        if(IS_DIRECTORY "$ENV{SystemRoot}/Fonts")
+            file(TO_CMAKE_PATH "$ENV{SystemRoot}/Fonts" _rm26_fonts)
+            list(APPEND _rm26_test_env_mod "QT_QPA_FONTDIR=set:${_rm26_fonts}")
+        endif()
         set_tests_properties(${test_name} PROPERTIES
             ENVIRONMENT
                 "QT_QPA_PLATFORM_PLUGIN_PATH=$<TARGET_FILE_DIR:RoboMasterClient2025>/platforms"

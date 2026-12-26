@@ -70,8 +70,23 @@ cmake --build build/linux --parallel 4
 ### 启动动画
 
 - 把 [dsh-robomaster-boot 的原版视频](https://github.com/6ch3oh/dsh-robomaster-boot/blob/a9ebeaee433bddc9863095fa1fb643109b93dcaf/assets/boot.mp4) 下载为 `boot.mp4`。双击 `start-windows.bat` 时，脚本会找**项目根目录**下的 `resources/videos/boot.mp4`。直接运行可执行文件时，把视频放到**可执行文件旁**的 `resources/videos/`。
+- Windows 高清版可选。原片放好后，双击一次 [prepare-boot-hq.bat](../../scripts/portable/windows/prepare-boot-hq.bat)，等转码结束。脚本需要 UCRT64 或 PATH 中的 FFmpeg。它保留原片，另存静音的 2560×1440 等比放大锐化版。以后双击 `start-windows.bat` 会优先用同目录的 `boot-hq.mp4`。若已指定 `RM_BOOT_VIDEO`，以指定路径为准。
 - 片头静音，按任意键跳过。跳过用的按键不会同时触发客户端快捷键。视频最后一帧在同一窗口淡出，红蓝底色合拢，地图上下开板，随后显示战况和阵容。顶部先滑入基地血条，再滑入前哨血条。
 - 缺少视频时直接进客户端。需要手动关闭开场视频时，可在启动环境中设 `RM_SKIP_BOOT=1`。
+
+### 比赛中怎么用
+
+- 在 2027 指挥屏下方点按钮切换视图。点「战况」可停留查看，点返回或按 `Esc` 关闭。按住 `Tab` 则松手就返回。
+- 看底栏的裁判、战况和雷达状态。中断后旧数字仅供参考。裁判恢复前，客户端暂停判断哪队领先。
+- 联盟赛两侧可查看近一分钟的控制度或血量。鼠标移到一条曲线上，另一边同步选中同一秒。断报处留空。
+- 开场交接、视图切换、选车确认、暂停和重装安装成功各有一个短音。按 `P` 调「主音量」。只关闭这五个短音，可在项目根目录的 CMD 中依次执行以下两行。
+
+```bat
+set RM_DISABLE_UI_SFX=1
+start-windows.bat
+```
+
+关掉这个 CMD 窗口后，双击启动脚本即可恢复默认设置。若需关闭全部客户端音效，将第一行换成 `set RM_DISABLE_AUDIO=1`。
 
 ## 4. 在本地接入模拟比赛
 

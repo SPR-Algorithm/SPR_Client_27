@@ -310,7 +310,10 @@ Rectangle {
     Loader {
         id: heavyEffect
         anchors.fill: parent
-        active: root.heavyPilot && root.heavy
+        // Keep the installation phase across Ctrl+T. Recreating the loader
+        // on every view switch can replay the last frames of a finished wave.
+        active: root.heavy
+        visible: root.heavyPilot
         z: 10
         sourceComponent: DashboardHeavyEffects {
             objectName: "pilotHeavyEffects"

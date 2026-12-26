@@ -16,6 +16,12 @@ Rectangle {
     readonly property bool bases: Boolean(game?.hasBases)
     readonly property color redAccent: "#fa9083"
     readonly property color blueAccent: "#85c6f2"
+    readonly property bool live: game?.gamePhase === "战斗阶段"
+    readonly property bool paused: live && Boolean(game?.is_paused)
+    readonly property bool interrupted: live && dashboard.statusSeen && !dashboard.statusFresh
+    readonly property bool finalSeconds: live && dashboard.statusFresh && game?.remainingTime <= 10
+    readonly property color clockColor: interrupted ? "#b6c1cb" : paused ? "#ffd081"
+        : finalSeconds ? "#ff9a80" : "#fbfcff"
     readonly property int side: Number(dashboard.leadingSide || 0)
     readonly property int margin: Math.max(12, Math.min(26, Math.round(width * 0.0115)))
     readonly property int clockHeight: compact ? 51 : 66
@@ -29,10 +35,21 @@ Rectangle {
 
     function structureStats(isBlue) {
         const key = isBlue ? "blue" : "red"
+        const duel = !root.bases && !root.game?.hasControlPoints
+        const metric = duel ? "Health" : "Control"
+        const value = root.dashboard[key + metric]
+        const opposite = root.dashboard[(isBlue ? "red" : "blue") + metric]
+        const deficit = opposite - value
+        const relief = (duel || !root.live || !root.dashboard.statusFresh || !root.dashboard.unitsFresh
+                        || value <= 0) ? 0 : deficit >= 400 ? 50 : deficit >= 200 ? 33 : 0
         return {
+            duel, value, relief,
+            gap: value !== undefined && opposite !== undefined ? -deficit : null,
             baseHp: root.dashboard[key + "BaseHp"],
             baseStatus: root.dashboard[key + "BaseStatus"],
+            baseControl: root.game?.territoryStatus?.[key + "BaseControl"],
             outpostHp: root.dashboard[key + "OutpostHp"],
+            controllerRed: root.game?.territoryStatus?.[key + "OutpostControllerRed"],
             outpostOwnerRed: root.game?.territoryStatus?.[key + "OutpostOwnerRed"],
             outpostControl: root.game?.territoryStatus?.[key + "OutpostControl"]
         }
@@ -122,15 +139,18 @@ Rectangle {
                             width: parent.width
                             horizontalAlignment: Text.AlignHCenter
                             text: (root.game?.currentRound > 0 ? "第 " + root.game.currentRound + " 局 · " : "")
-                                  + (root.game?.gamePhase === "战斗阶段" ? "比赛中" : root.game?.gamePhase || "等待开赛")
-                            color: "#bce1d3"
+                                  + (root.interrupted ? "裁判中断" : root.paused ? "比赛暂停"
+                                     : root.live ? "比赛中" : root.game?.gamePhase || "等待开赛")
+                            objectName: "dashboardPhase"
+                            color: root.interrupted || root.paused ? "#ffd081" : "#bce1d3"
                             font.pixelSize: 10
                         }
                         Text {
                             anchors.horizontalCenter: parent.horizontalCenter
                             objectName: "dashboardMatchClock"
                             text: root.clock
-                            color: "#fbfcff"
+                            color: root.clockColor
+                            Behavior on color { ColorAnimation { duration: 140 } }
                             font.family: "Bahnschrift"
                             font.pixelSize: root.compact ? 35 : Math.min(59, Math.round(root.width * 0.0305))
                             font.weight: Font.ExtraBold
@@ -165,7 +185,9 @@ Rectangle {
                         id: advantage
                         objectName: "commandAdvantageLabel"
                         Layout.fillWidth: true
-                        text: (root.dashboard.leadText || "等待裁判数据")
+                        text: !root.dashboard.statusSeen ? "等待裁判数据"
+                              : root.interrupted ? "上次数据 · 计时未同步"
+                              : (root.dashboard.leadText || "等待裁判数据")
                               + (root.dashboard.leadReason ? "  " + root.dashboard.leadReason : "")
                         font.pixelSize: 11
                         font.weight: Font.DemiBold

@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <QApplication>
 #include <QAudioOutput>
+#include <QSoundEffect>
 #include <QColor>
 #include <QCoreApplication>
 #include <QCursor>
@@ -648,6 +649,7 @@ void MainWindow::showAfterStartup() {
   if (m_tacticalMode && !m_tacticalLargeMapMode && m_qmlTacticalPage) {
     if (auto *page = m_qmlTacticalPage->rootObject()) {
       QMetaObject::invokeMethod(page, "playStartupEntrance");
+      playCue(Cue::Online);
     }
   }
   if (!isVisible()) {
@@ -688,6 +690,7 @@ void MainWindow::toggleSettingsPanel() {
 
   showPanel(m_qmlSettingsPanel);
   m_settingsPanelVisible = true;
+  playCue(Cue::Switch);
   ensureInteractivePanelsRaisedIfVisible();
   qDebug() << "Settings panel shown";
 }
@@ -3281,11 +3284,14 @@ void MainWindow::onGameStateUpdated() {
 
   updateTacticalTimedEventPopupState();
 
-  // 进入结算阶段时自动显示结算面板（即使没有收到 gameResultReceived 信号）
-  if (enteredSettlement && m_gameResultWidget && !m_resultDismissed) {
+  // Results and reasons can arrive as separate patches, even with unchanged scores.
+  const bool officialSettlement = stage == GameStage::SETTLEMENT && m_gameData->uses2027Protocol();
+  const bool verdictReady = officialSettlement && m_gameData->determineWinner() <= 2;
+  if (m_gameResultWidget && !m_resultDismissed &&
+      (officialSettlement ? (verdictReady && !m_gameResultWidget->isVisible()) : enteredSettlement)) {
     qInfo() << "[MainWindow] Entered settlement stage, showing result widget";
 
-    // 确定胜负结果：统一使用 GameData 的战斗阶段到结算阶段比分增量判定。
+    // 2027 档等待裁判结果，旧版沿用比分增量。
     GameResultWidget::GameResult result = GameResultWidget::Draw;
     const quint8 winner = m_gameData->determineWinner();
     if (winner == 1) {
@@ -3389,7 +3395,7 @@ void MainWindow::onGameStateUpdated() {
       // 首次显示时立即刷新，确保数据最新
       refreshGameResultWidgetStats();
     }
-  } else if (stage == GameStage::SETTLEMENT && scoreChangedForUi &&
+  } else if (stage == GameStage::SETTLEMENT && (officialSettlement ? verdictReady : scoreChangedForUi) &&
              m_gameResultWidget && m_gameResultWidget->isVisible()) {
     GameResultWidget::GameResult result = GameResultWidget::Draw;
     const quint8 winner = m_gameData->determineWinner();
@@ -3404,7 +3410,10 @@ void MainWindow::onGameStateUpdated() {
         m_gameData->redRoundScoreDelta(), m_gameData->blueRoundScoreDelta(),
         m_gameData->currentRound(), m_gameData->getFormattedStageElapsedTime());
     m_gameResultWidget->setSettlementReason(m_gameData->settlementReason());
-    m_gameResultWidget->showResult(result, GameResultWidget::TimeUp);
+    if (!officialSettlement || result != m_gameResultWidget->displayedResult())
+      m_gameResultWidget->showResult(result, GameResultWidget::TimeUp);
+    else
+      m_gameResultWidget->update();
     updateGameResultWidgetGeometry();
     ensureOverlayRaisedIfActive();
   }
@@ -4520,6 +4529,8 @@ void MainWindow::applyTacticalMode(bool enabled) {
   }
 
   m_tacticalMode = enabled;
+  if (isVisible())
+    playCue(Cue::Switch);
   syncHeavyPilot(!enabled);
   setVisibleIfNeeded(m_qmlCentralAimingHUD, !m_tacticalMode);
 
@@ -4637,6 +4648,33 @@ void MainWindow::applyTacticalMode(bool enabled) {
   qInfo() << "MainWindow: Tactical" << (m_tacticalMode ? "ENABLED" : "DISABLED");
 }
 
+bool MainWindow::activateDashboardAction(const QString &action) {
+  auto *page = m_qmlTacticalPage ? m_qmlTacticalPage->rootObject() : nullptr;
+  if (!page || !m_gameData || !m_gameData->uses2027Protocol() ||
+      m_settingsPanelVisible || !m_qmlTacticalPage->isVisible())
+    return false;
+
+  // Only change local view state. Do not inject keyboard events into the robot input path.
+  const bool summary = page->property("commandSummaryMode").toBool();
+  if (action == "summary")
+    return setCommandSummaryVisible(!summary);
+  if (action == "close")
+    return summary && setCommandSummaryVisible(false);
+  if (!m_tacticalMode || summary)
+    return false;
+  if (action == "map")
+    setTacticalLargeMapMode(!m_tacticalLargeMapMode);
+  else if (action == "layout")
+    toggleTacticalLayoutMode();
+  else if (action == "pilot")
+    applyTacticalMode(false);
+  else if (action == "settings")
+    toggleSettingsPanel();
+  else
+    return false;
+  return true;
+}
+
 bool MainWindow::setCommandSummaryVisible(bool visible) {
   auto *page = m_qmlTacticalPage ? m_qmlTacticalPage->rootObject() : nullptr;
   if (!page || (visible && (!m_gameData || !m_gameData->uses2027Protocol())))
@@ -4645,6 +4683,8 @@ bool MainWindow::setCommandSummaryVisible(bool visible) {
     return visible;
   if (!page->setProperty("commandSummaryMode", visible))
     return false;
+  if (visible)
+    playCue(Cue::Switch);
 
   if (!m_tacticalMode) {
     if (visible) {
@@ -4663,6 +4703,8 @@ void MainWindow::setTacticalLargeMapMode(bool enabled) {
   }
 
   m_tacticalLargeMapMode = enabled;
+  if (isVisible())
+    playCue(Cue::Switch);
   emit tacticalLargeMapModeChanged();
   scheduleOverlayLayerRestack();
   qInfo() << "MainWindow: Tactical large map"
@@ -4692,6 +4734,7 @@ void MainWindow::setTacticalLayoutMode(const QString &mode) {
 }
 
 void MainWindow::toggleTacticalLayoutMode() {
+  playCue(Cue::Switch);
   const QString current =
       m_tacticalAnalyzer ? m_tacticalAnalyzer->layoutMode()
                          : QStringLiteral("map_primary");
@@ -6188,10 +6231,51 @@ void MainWindow::setupKeyPanels() {
   // 信号连接在各自 QML 文件内部处理
 }
 
+void MainWindow::playCue(Cue cue) {
+  auto *effect = m_consoleCues.value(cue);
+  if (!effect || !m_gameData || !m_gameData->uses2027Protocol() ||
+      m_effectVolume <= 0 || effect->status() == QSoundEffect::Error)
+    return;
+  // Never queue UI sounds behind match announcements. A catch-up burst
+  // of telemetry must not turn into a burst of repeated notifications.
+  if (cue == Cue::Switch && ((m_cueClock.isValid() && m_cueClock.elapsed() < 130) ||
+                             m_secondarySoundPlaying))
+    return;
+  if (effect->isPlaying())
+    return;
+  if (cue != Cue::Switch) {
+    if (auto *click = m_consoleCues.value(Cue::Switch); click && click->isPlaying())
+      click->stop();
+  }
+  m_cueClock.start();
+  effect->play();
+}
+
 void MainWindow::setupAudio() {
   if (qEnvironmentVariableIntValue("RM_DISABLE_AUDIO") != 0) {
     qInfo() << "MainWindow: audio disabled by RM_DISABLE_AUDIO";
     return;
+  }
+
+  if (!qEnvironmentVariableIntValue("RM_DISABLE_UI_SFX")) {
+    const auto addCue = [this](Cue cue, const QString &name) {
+      auto *sound = new QSoundEffect(this);
+      sound->setVolume(m_effectVolume);
+      sound->setSource(QUrl("qrc:/console/" + name + ".wav"));
+      m_consoleCues.insert(cue, sound);
+    };
+    addCue(Cue::Online, "online");
+    addCue(Cue::Switch, "switch");
+    addCue(Cue::Confirm, "confirm");
+    addCue(Cue::Warning, "warn");
+    addCue(Cue::Upgrade, "upgrade");
+    connect(m_gameData, &GameData::heavyUpgradeConfirmed, this, [this] { playCue(Cue::Upgrade); });
+    connect(m_gameData, &GameData::gameStateUpdated, this, [this, paused = false]() mutable {
+      const bool next = m_gameData->getCurrentStage() == GameStage::BATTLE && m_gameData->is_paused();
+      if (next && !paused)
+        playCue(Cue::Warning);
+      paused = next;
+    });
   }
 
   qDebug() << "MainWindow: initializing audio outputs and players";
@@ -6205,10 +6289,11 @@ void MainWindow::setupAudio() {
   m_secondaryOutput = new QAudioOutput(this);
   m_secondaryPlayer = new QMediaPlayer(this);
   m_secondaryPlayer->setAudioOutput(m_secondaryOutput);
-  m_secondaryOutput->setVolume(0.8);
+  m_secondaryOutput->setVolume(m_effectVolume);
   qDebug() << "MainWindow: Secondary player created; volume=" << m_secondaryOutput->volume();
 
   // 预热 secondaryPlayer 的音频管线（AVFoundation 首次播放有 1-3s 冷启动延迟）
+  m_secondaryWarmingUp = true;
   m_secondaryOutput->setVolume(0.0);
   const QString warmupPath = QCoreApplication::applicationDirPath()
       + QStringLiteral("/resources/sounds/basedrop.mov");
@@ -6220,11 +6305,12 @@ void MainWindow::setupAudio() {
                << "resolvedPlayPath=" << warmupPath;
   }
   QTimer::singleShot(800, this, [this]() {
+    m_secondaryWarmingUp = false;
     if (m_secondaryPlayer) {
       m_secondaryPlayer->stop();
     }
     if (m_secondaryOutput) {
-      m_secondaryOutput->setVolume(0.8);
+      m_secondaryOutput->setVolume(m_effectVolume);
     }
     if (!m_secondarySoundQueue.isEmpty()) {
       startNextQueuedSecondarySound();
@@ -6595,6 +6681,11 @@ void MainWindow::onSensitivityChanged(int value) {
 
 void MainWindow::onSystemVolumeChanged(int volume) {
   const qreal normalized = qBound(0, volume, 100) / 100.0;
+  m_effectVolume = normalized;
+  if (m_secondaryOutput && !m_secondaryWarmingUp)
+    m_secondaryOutput->setVolume(normalized);
+  for (auto *sound : std::as_const(m_consoleCues))
+    sound->setVolume(normalized);
 
   // 非背景音乐音效（击杀播报、结算音效等）
   if (m_battleMessage) {
@@ -8368,6 +8459,7 @@ void MainWindow::onSettingsLoginRequested(const QString &robotType) {
     syncHeavyPilot();
     return;
   }
+  playCue(Cue::Confirm);
   closeSettingsPanel();
   setCommandSummaryVisible(false);
   setTacticalLargeMapMode(false);

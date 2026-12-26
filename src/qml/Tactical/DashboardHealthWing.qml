@@ -15,8 +15,18 @@ Item {
     property real outpostEntrance: 1
     readonly property string side: blue ? "blue" : "red"
     readonly property color accent: blue ? "#85c6f2" : "#fa9083"
-    readonly property color outpostAccent: stats.outpostOwnerRed === undefined ? accent
-        : (stats.outpostOwnerRed ? "#ff9d90" : "#8cc8ff")
+    readonly property var controller: stats.controllerRed ?? stats.outpostOwnerRed
+    readonly property color outpostAccent: controller === undefined ? accent
+        : (controller ? "#ff9d90" : "#8cc8ff")
+    readonly property string outpostState: {
+        const destroyed = stats.outpostHp === 0
+        const team = stats.controllerRed ? "红方" : "蓝方"
+        if (stats.controllerRed === undefined)
+            return destroyed ? "已摧毁" : ""
+        const temporary = stats.outpostControl === 2 || stats.outpostControl === 3
+        return (destroyed ? "已摧毁 · " : "") + team + (temporary ? "临时控制" : "完全控制")
+    }
+    readonly property int leagueMax: stats.duel ? 200 : 600
     readonly property real unit: bars.height / 58
     readonly property int flagSize: compact ? 26 : 33
 
@@ -28,7 +38,7 @@ Item {
         id: teamTitle
         anchors.left: parent.left
         anchors.right: parent.right
-        height: root.structures ? root.flagSize : root.height
+        height: root.flagSize
         layoutDirection: root.blue ? Qt.RightToLeft : Qt.LeftToRight
         spacing: 8
 
@@ -63,11 +73,10 @@ Item {
 
     Canvas {
         id: bars
-        visible: root.structures
         x: 0
         y: teamTitle.height + 4
         width: parent.width
-        height: root.compact ? 49 : 58
+        height: root.structures ? (root.compact ? 49 : 58) : Math.max(28, root.height - y)
         onWidthChanged: requestPaint()
         onHeightChanged: requestPaint()
 
@@ -116,18 +125,96 @@ Item {
             }
             ctx.save()
             ctx.translate(root.rowShift(root.baseEntrance), 0)
+            if (!root.structures) {
+                plate(2, 53, root.stats.value, root.leagueMax, root.blue, root.accent)
+                const n = root.stats.duel ? 10 : 12
+                for (let i = 1; i < n; ++i) {
+                    ctx.beginPath()
+                    ctx.moveTo(width * .985 * i / n, height * .05)
+                    ctx.lineTo(width * .712 * i / n, height * .90)
+                    ctx.lineWidth = i % 4 === 0 ? 2 : 1
+                    ctx.strokeStyle = "rgba(12,25,35,0.28)"
+                    ctx.stroke()
+                }
+                ctx.restore()
+                ctx.restore()
+                return
+            }
             plate(4, 27, root.stats.baseHp, 10000, root.blue, root.accent)
             ctx.restore()
             ctx.translate(root.rowShift(root.outpostEntrance), 0)
             plate(34, 51, root.stats.outpostHp, 1000,
-                  root.stats.outpostOwnerRed === undefined ? root.blue : !root.stats.outpostOwnerRed, root.outpostAccent)
+                  root.controller === undefined ? root.blue : !root.controller, root.outpostAccent)
             ctx.restore()
         }
         Connections {
             target: root
+            function onStructuresChanged() { bars.requestPaint() }
             function onStatsChanged() { bars.requestPaint() }
             function onBaseEntranceChanged() { bars.requestPaint() }
             function onOutpostEntranceChanged() { bars.requestPaint() }
+        }
+    }
+
+    Row {
+        id: league
+        visible: !root.structures
+        objectName: root.side + "LeagueStrip"
+        x: root.blue ? root.width - width - 9 : 9
+        y: bars.y
+        height: bars.height * .94
+        spacing: root.compact ? 7 : 11
+        layoutDirection: root.blue ? Qt.RightToLeft : Qt.LeftToRight
+        opacity: Math.min(1, root.baseEntrance * 3)
+        transform: Translate { x: (root.blue ? -1 : 1) * root.rowShift(root.baseEntrance) }
+
+        DashboardGlyph {
+            anchors.verticalCenter: parent.verticalCenter
+            kind: root.stats.duel ? "recovery" : "control"
+            tint: "#ecf6ff"
+        }
+        Text {
+            anchors.verticalCenter: parent.verticalCenter
+            text: root.stats.duel ? "步兵血量" : "控制度"
+            color: "#f1f7fa"
+            font.pixelSize: root.compact ? 11 : 13
+            font.bold: true
+        }
+        Text {
+            anchors.verticalCenter: parent.verticalCenter
+            text: Format.number(root.stats.value)
+            color: "white"
+            font.family: "Bahnschrift"
+            font.pixelSize: root.compact ? 20 : 26
+            font.bold: true
+            style: Text.Raised
+            styleColor: "#7113202b"
+        }
+        Text {
+            anchors.verticalCenter: parent.verticalCenter
+            text: "/ " + root.leagueMax
+            color: "#d5e2ea"
+            font.family: "Bahnschrift"
+            font.pixelSize: root.compact ? 12 : 15
+        }
+        Rectangle {
+            visible: root.stats.gap != null && root.stats.gap !== 0
+            anchors.verticalCenter: parent.verticalCenter
+            width: hint.implicitWidth + 14
+            height: root.compact ? 19 : 23
+            color: "#b010202d"
+            radius: 2
+            Text {
+                id: hint
+                objectName: root.side + "LeagueHint"
+                anchors.centerIn: parent
+                text: root.stats.relief ? ("复活读条 −" + root.stats.relief + "%"
+                    + (root.width >= 510 ? "   补给回血 " + root.stats.relief + "%/s" : ""))
+                    : root.stats.gap > 0 ? "领先 " + root.stats.gap : "落后 " + Math.abs(root.stats.gap)
+                color: root.stats.relief ? "#92f0d2" : "#f7fbff"
+                font.pixelSize: root.compact ? 10 : 12
+                font.bold: true
+            }
         }
     }
 
@@ -135,12 +222,10 @@ Item {
         model: root.structures ? [
             { label:"基地", hp:root.stats.baseHp, max:10000, top:4, bottom:27,
               state:root.stats.baseHp === 0 ? "已摧毁"
-                    : ["防御 +100%", "装甲闭合", "装甲展开"][root.stats.baseStatus] || "" },
+                    : (["防御 +100%", "装甲闭合", "装甲展开"][root.stats.baseStatus] || "")
+                      + (root.stats.baseControl === 2 ? (root.blue ? " · 红方临控" : " · 蓝方临控") : "") },
             { label:root.blue ? "B 前哨" : "R 前哨", hp:root.stats.outpostHp, max:1000, top:34, bottom:51,
-              state:root.stats.outpostHp === 0 ? "已摧毁" : root.stats.outpostOwnerRed === undefined ? ""
-                    : (root.stats.outpostOwnerRed ? "红方" : "蓝方")
-                      + (root.stats.outpostControl === 1 || root.stats.outpostControl === 4 ? "完全控制"
-                         : root.stats.outpostControl === 2 || root.stats.outpostControl === 3 ? "临时控制" : "控制") }
+              state:root.outpostState }
         ] : []
 
         Row {

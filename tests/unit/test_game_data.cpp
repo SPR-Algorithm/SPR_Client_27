@@ -459,6 +459,184 @@ private slots:
     }
   }
 
+  void test2027DashboardPatches() {
+    for (const bool blue : {false, true}) {
+      GameData game;
+      game.setMatchProfile(RM::MatchProfile::Rmuc2027);
+      game.setCurrentRobotId(blue ? 103 : 3);
+      auto card = [&](int index) {
+        return game.dashboardData().value(blue ? "blueRobots" : "redRobots").toList().at(index).toMap();
+      };
+      robomaster::GameStatus state;
+      state.set_current_stage(4);
+      state.set_current_round(1);
+      state.set_stage_countdown_sec(251);
+      state.set_stage_elapsed_sec(169);
+      game.updateGameStatus(state);
+      robomaster::RobotDynamicStatus dynamic;
+      dynamic.set_current_heat(40);
+      game.updateRobotDynamicStatus(dynamic);
+      QVERIFY(!card(1).contains("hp"));
+      dynamic.Clear();
+      dynamic.set_current_health(175);
+      game.updateRobotDynamicStatus(dynamic);
+      QCOMPARE(card(1).value("hp").toInt(), 175);
+      robomaster::GlobalUnitStatus units;
+      units.set_enemy_base_health(10000);
+      units.set_total_cp_ally(250);
+      units.set_outpost_status(1);
+      units.set_outpost_health(510);
+      for (int i = 0; i < 8; ++i)
+        units.add_robot_health(150);
+      game.updateGlobalUnitStatus(units);
+      QVERIFY(!card(0).value("heavy").toMap().value("allowed").toBool());
+      QCOMPARE(card(1).value("hp").toInt(), 150);
+      dynamic.set_current_health(98);
+      game.updateRobotDynamicStatus(dynamic);
+      QCOMPARE(card(1).value("hp").toInt(), 98);
+      units.Clear();
+      units.set_base_health(8500);
+      units.set_total_cp_enemy(400);
+      units.set_outpost_status(3);
+      game.updateGlobalUnitStatus(units);
+      QCOMPARE(game.territoryStatus().value("redOutpostOwnerRed").toBool(), !blue);
+      QCOMPARE(game.territoryStatus().value("redOutpostControllerRed").toBool(), blue);
+      QVERIFY(!card(0).value("heavy").toMap().value("allowed").toBool());
+
+      robomaster::Buff buff;
+      buff.set_robot_id(blue ? 103 : 3);
+      buff.set_buff_type(2);
+      buff.set_buff_left_time(6);
+      buff.set_buff_max_time(10);
+      buff.set_buff_level(25);
+      game.updateBuff(buff);
+      state.set_stage_countdown_sec(250);
+      state.set_stage_elapsed_sec(170);
+      game.updateGameStatus(state);
+      QVERIFY(card(0).value("heavy").toMap().value("allowed").toBool());
+      QVERIFY(!card(0).value("heavy").toMap().contains("installedAt"));
+      buff.clear_buff_left_time();
+      buff.clear_buff_max_time();
+      buff.set_buff_level(-15);
+      game.updateBuff(buff);
+      auto effects = card(1).value("effects").toList();
+      QCOMPARE(effects.size(), 1);
+      QCOMPARE(effects.first().toMap().value("left").toInt(), 5);
+      QCOMPARE(effects.first().toMap().value("total").toInt(), 10);
+      QVERIFY(effects.first().toMap().value("vulnerable").toBool());
+      buff.set_buff_left_time(0);
+      game.updateBuff(buff);
+      QVERIFY(card(1).value("effects").toList().isEmpty());
+
+      robomaster::GlobalLogisticsStatus supplies;
+      supplies.set_tech_level(0);
+      game.updateGlobalLogisticsStatus(supplies);
+      auto logistics = [&] { return game.dashboardData().value("logistics").toMap(); };
+      QVERIFY(logistics().contains("tech"));
+      QVERIFY(!logistics().contains("available"));
+      supplies.Clear();
+      supplies.set_remaining_economy(0);
+      game.updateGlobalLogisticsStatus(supplies);
+      QCOMPARE(logistics().size(), 2);
+      robomaster::GlobalSpecialMechanism capture;
+      capture.add_mechanism_id(1);
+      capture.add_mechanism_time_sec(7);
+      game.updateGlobalSpecialMechanism(capture);
+      QCOMPARE(game.allyFortressOccupationSec(), 7);
+      state.set_current_stage(0);
+      game.updateGameStatus(state);
+      QCOMPARE(game.allyFortressOccupationSec(), 0);
+      QVERIFY(game.territoryStatus().isEmpty());
+      QVERIFY(logistics().isEmpty());
+      QVERIFY(!card(1).contains("hp"));
+      QVERIFY(!game.dashboardData().value("unitsSeen").toBool());
+    }
+  }
+
+  void test2027TerritoryEvents() {
+    for (const bool blue : {false, true}) {
+      GameData game;
+      game.setMatchProfile(RM::MatchProfile::Rmuc2027);
+      game.setCurrentRobotId(blue ? 103 : 3);
+      QSignalSpy popup(&game, &GameData::officialEventPopupRequested);
+      auto send = [&](int id, const std::string &param) {
+        robomaster::RoboMasterMessage message;
+        message.mutable_event()->set_event_id(id);
+        message.mutable_event()->set_param(param);
+        game.processProtocolData(message);
+      };
+      for (int id : {5, 6}) {
+        const QString key = id == 5 ? "redOutpost" : "blueOutpost";
+        send(id, "2");
+        send(id, "3");
+        auto map = game.territoryStatus();
+        QVERIFY(map.value(key + "OwnerRed").toBool());
+        QVERIFY(!map.value(key + "ControllerRed").toBool());
+        QCOMPARE(map.value(key + "Control").toInt(), blue ? 2 : 3);
+        QVERIFY(popup.last().at(1).toString().contains(QStringLiteral("蓝方临时控制")));
+        send(id, "4");
+        QVERIFY(!game.territoryStatus().value(key + "OwnerRed").toBool());
+        send(id, "1");
+        QCOMPARE(game.territoryStatus().value(key + "Control").toInt(), blue ? 3 : 2);
+      }
+      send(7, "2");
+      send(8, "1");
+      QCOMPARE(game.territoryStatus().value("redBaseControl").toInt(), 2);
+      QCOMPARE(game.territoryStatus().value("blueBaseControl").toInt(), 1);
+      QCOMPARE(popup.size(), 10);
+      send(7, "RED");
+      send(6, "5");
+      send(1, "257,103");
+      send(9, "1,9");
+      QCOMPARE(popup.size(), 10);
+      send(1, "1,101");
+      QVERIFY(popup.last().at(1).toString().contains(QStringLiteral("重装")));
+      send(15, "2");
+      QVERIFY(popup.last().at(1).toString().contains(QStringLiteral("超时")));
+
+      robomaster::SentryStatusSync sentry;
+      sentry.set_posture_id(2);
+      game.updateDashboardSentry(sentry);
+      sentry.clear_posture_id();
+      sentry.set_is_powered(true);
+      game.updateDashboardSentry(sentry);
+      const auto rows = game.dashboardData().value(blue ? "blueRobots" : "redRobots").toList();
+      const auto posture = rows.last().toMap().value("sentry").toMap();
+      QCOMPARE(posture.value("mode").toInt(), 2);
+      QVERIFY(posture.value("powered").toBool());
+    }
+  }
+
+  void test2027LeagueTrend() {
+    GameData game;
+    game.setMatchProfile(RM::MatchProfile::Rmul3v3);
+    game.setCurrentRobotId(103);
+    auto trend = [&] { return game.dashboardData().value("trend").toList(); };
+    robomaster::GameStatus clock;
+    clock.set_current_stage(4);
+    clock.set_current_round(1);
+    robomaster::GlobalUnitStatus pair;
+    for (int i = 0; i < 72; ++i) {
+      clock.set_stage_countdown_sec(300 - i);
+      game.updateGameStatus(clock);
+      pair.set_total_cp_ally(600 - i);
+      pair.set_total_cp_enemy(600 - 2 * i);
+      game.updateGlobalUnitStatus(pair);
+      game.updateGlobalUnitStatus(pair);
+    }
+    QCOMPARE(trend().size(), 61);
+    QCOMPARE(trend().last().toMap().value("red").toInt(), 458);
+    QCOMPARE(trend().last().toMap().value("blue").toInt(), 529);
+    clock.set_is_paused(true);
+    game.updateGameStatus(clock);
+    pair.set_total_cp_enemy(123);
+    game.updateGlobalUnitStatus(pair);
+    QCOMPARE(trend().last().toMap().value("red").toInt(), 458);
+    clock.set_current_round(2);
+    game.updateGameStatus(clock);
+    QVERIFY(trend().isEmpty());
+  }
+
   void test2027HeavyInstallation() {
     GameData game;
     game.setMatchProfile(RM::MatchProfile::Rmuc2027);
@@ -497,6 +675,7 @@ private slots:
     robomaster::RoboMasterMessage wrapper;
     auto *event = wrapper.mutable_event();
     event->set_event_id(16);
+    QSignalSpy upgrade(&game, &GameData::heavyUpgradeConfirmed);
     QSignalSpy popup(&game, &GameData::officialEventPopupRequested);
     game.processProtocolData(wrapper);
     QCOMPARE(popup.count(), 0);
@@ -514,6 +693,7 @@ private slots:
     QTest::qWait(15);
     game.processProtocolData(wrapper);
     QCOMPARE(heavy(false).value("installedAt").toLongLong(), installedAt);
+    QCOMPARE(upgrade.size(), 1);
 
     game.setCurrentRobotId(103);
     modules.set_laser_detection_module(0);
