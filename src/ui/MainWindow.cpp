@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <QApplication>
 #include <QAudioOutput>
+#include <QDir>
 #include <QSoundEffect>
 #include <QColor>
 #include <QCoreApplication>
@@ -649,7 +650,6 @@ void MainWindow::showAfterStartup() {
   if (m_tacticalMode && !m_tacticalLargeMapMode && m_qmlTacticalPage) {
     if (auto *page = m_qmlTacticalPage->rootObject()) {
       QMetaObject::invokeMethod(page, "playStartupEntrance");
-      playCue(Cue::Online);
     }
   }
   if (!isVisible()) {
@@ -684,13 +684,14 @@ void MainWindow::toggleSettingsPanel() {
     updateSiloPanelVisibility();
     setFocus();
     m_settingsPanelVisible = false;
+    playCue("close");
     qDebug() << "Settings panel hidden";
     return;
   }
 
   showPanel(m_qmlSettingsPanel);
   m_settingsPanelVisible = true;
-  playCue(Cue::Switch);
+  playCue("open");
   ensureInteractivePanelsRaisedIfVisible();
   qDebug() << "Settings panel shown";
 }
@@ -2501,6 +2502,7 @@ void MainWindow::createCenterArea() {
             });
   }
   if (QObject *tacticalRoot = m_qmlTacticalPage->rootObject()) {
+    connect(tacticalRoot, SIGNAL(interfaceCue(QString)), this, SLOT(playCue(QString)));
     tacticalRoot->setProperty(
         "heroCameraGridVisible",
         ConfigManager::instance().getIndustrialCameraGridEnabled());
@@ -4530,7 +4532,7 @@ void MainWindow::applyTacticalMode(bool enabled) {
 
   m_tacticalMode = enabled;
   if (isVisible())
-    playCue(Cue::Switch);
+    playCue("switch");
   syncHeavyPilot(!enabled);
   setVisibleIfNeeded(m_qmlCentralAimingHUD, !m_tacticalMode);
 
@@ -4683,8 +4685,7 @@ bool MainWindow::setCommandSummaryVisible(bool visible) {
     return visible;
   if (!page->setProperty("commandSummaryMode", visible))
     return false;
-  if (visible)
-    playCue(Cue::Switch);
+  playCue(visible ? "open" : "close");
 
   if (!m_tacticalMode) {
     if (visible) {
@@ -4704,7 +4705,7 @@ void MainWindow::setTacticalLargeMapMode(bool enabled) {
 
   m_tacticalLargeMapMode = enabled;
   if (isVisible())
-    playCue(Cue::Switch);
+    playCue(enabled ? "open" : "close");
   emit tacticalLargeMapModeChanged();
   scheduleOverlayLayerRestack();
   qInfo() << "MainWindow: Tactical large map"
@@ -4734,7 +4735,7 @@ void MainWindow::setTacticalLayoutMode(const QString &mode) {
 }
 
 void MainWindow::toggleTacticalLayoutMode() {
-  playCue(Cue::Switch);
+  playCue("switch");
   const QString current =
       m_tacticalAnalyzer ? m_tacticalAnalyzer->layoutMode()
                          : QStringLiteral("map_primary");
@@ -6198,6 +6199,11 @@ void MainWindow::setupKeyPanels() {
     // 连接登录请求信号
     QObject *root = m_qmlSettingsPanel->rootObject();
     if (root) {
+      connect(root, SIGNAL(interfaceCue(QString)), this, SLOT(playCue(QString)));
+      connect(root, SIGNAL(interfaceAudioChanged(bool)), this, SLOT(setConsoleAudioEnabled(bool)));
+      root->setProperty("interfaceAudioAvailable",
+                        !qEnvironmentVariableIntValue("RM_DISABLE_AUDIO") &&
+                        !qEnvironmentVariableIntValue("RM_DISABLE_UI_SFX"));
       connect(root, SIGNAL(matchProfileRequested(int)), this,
               SLOT(onMatchProfileRequested(int)));
       connect(root, SIGNAL(loginRequested(QString)), this,
@@ -6231,23 +6237,49 @@ void MainWindow::setupKeyPanels() {
   // 信号连接在各自 QML 文件内部处理
 }
 
-void MainWindow::playCue(Cue cue) {
-  auto *effect = m_consoleCues.value(cue);
-  if (!effect || !m_gameData || !m_gameData->uses2027Protocol() ||
-      m_effectVolume <= 0 || effect->status() == QSoundEffect::Error)
-    return;
-  // Never queue UI sounds behind match announcements. A catch-up burst
-  // of telemetry must not turn into a burst of repeated notifications.
-  if (cue == Cue::Switch && ((m_cueClock.isValid() && m_cueClock.elapsed() < 130) ||
-                             m_secondarySoundPlaying))
-    return;
-  if (effect->isPlaying())
-    return;
-  if (cue != Cue::Switch) {
-    if (auto *click = m_consoleCues.value(Cue::Switch); click && click->isPlaying())
-      click->stop();
+void MainWindow::setConsoleAudioEnabled(bool enabled) {
+  m_consoleAudioEnabled = enabled;
+  m_entranceAudioActive = false;
+  m_cueClock.invalidate();
+  if (!enabled) {
+    for (auto *sound : std::as_const(m_consoleCues))
+      sound->stop();
+  } else {
+    playCue("select");
   }
-  m_cueClock.start();
+}
+
+void MainWindow::playCue(const QString &name) {
+  auto *effect = m_consoleCues.value(name);
+  if (!effect || !m_consoleAudioEnabled || !m_gameData || !m_gameData->uses2027Protocol())
+    return;
+
+  const bool navigation = name == "open" || name == "close" ||
+                          name == "switch" || name == "select";
+  const bool notification = name == "confirm" || name == "upgrade" || name == "warn";
+  if (navigation || notification) {
+    // A user who switches views mid-entrance should not hear the remaining
+    // panel locks. Do not stop match announcements or controller feedback.
+    if (m_entranceAudioActive) {
+      m_entranceAudioActive = false;
+      for (auto *sound : std::as_const(m_consoleCues))
+        if (sound->isPlaying())
+          sound->stop();
+    }
+    // E.g. one login also closes P and changes the active view.
+    if (navigation && (m_secondarySoundPlaying ||
+        (m_cueClock.isValid() && m_cueClock.elapsed() < (name == "select" ? 50 : 110))))
+      return;
+    m_cueClock.start();
+  } else if (name == "dock") {
+    m_entranceAudioActive = true;
+  } else if (!m_entranceAudioActive) {
+    return;
+  }
+
+  // Skip a missed beat instead of replaying it after the decoder catches up.
+  if (m_effectVolume <= 0 || effect->status() != QSoundEffect::Ready || effect->isPlaying())
+    return;
   effect->play();
 }
 
@@ -6258,22 +6290,18 @@ void MainWindow::setupAudio() {
   }
 
   if (!qEnvironmentVariableIntValue("RM_DISABLE_UI_SFX")) {
-    const auto addCue = [this](Cue cue, const QString &name) {
+    const QDir bank(QStringLiteral(":/console"));
+    for (const QString &file : bank.entryList({"*.wav"}, QDir::Files)) {
       auto *sound = new QSoundEffect(this);
       sound->setVolume(m_effectVolume);
-      sound->setSource(QUrl("qrc:/console/" + name + ".wav"));
-      m_consoleCues.insert(cue, sound);
-    };
-    addCue(Cue::Online, "online");
-    addCue(Cue::Switch, "switch");
-    addCue(Cue::Confirm, "confirm");
-    addCue(Cue::Warning, "warn");
-    addCue(Cue::Upgrade, "upgrade");
-    connect(m_gameData, &GameData::heavyUpgradeConfirmed, this, [this] { playCue(Cue::Upgrade); });
+      sound->setSource(QUrl("qrc:/console/" + file));
+      m_consoleCues.insert(file.chopped(4), sound);
+    }
+    connect(m_gameData, &GameData::heavyUpgradeConfirmed, this, [this] { playCue("upgrade"); });
     connect(m_gameData, &GameData::gameStateUpdated, this, [this, paused = false]() mutable {
       const bool next = m_gameData->getCurrentStage() == GameStage::BATTLE && m_gameData->is_paused();
       if (next && !paused)
-        playCue(Cue::Warning);
+        playCue("warn");
       paused = next;
     });
   }
@@ -8459,7 +8487,7 @@ void MainWindow::onSettingsLoginRequested(const QString &robotType) {
     syncHeavyPilot();
     return;
   }
-  playCue(Cue::Confirm);
+  playCue("confirm");
   closeSettingsPanel();
   setCommandSummaryVisible(false);
   setTacticalLargeMapMode(false);
@@ -8491,6 +8519,7 @@ void MainWindow::onCommonCommandRequested(int commandType, int param) {
 }
 
 void MainWindow::onSettingsLogoutRequested() {
+  playCue("close");
   if (m_gameData)
     m_gameData->clearAutoAim();
   if (m_qmlTacticalPage && m_qmlTacticalPage->rootObject())

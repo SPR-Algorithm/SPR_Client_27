@@ -18,6 +18,9 @@ Rectangle {
     property string activeRobotLabel: ""
     property var controllerLink: null
     property bool controllerSetupVisible: false
+    property bool interfaceAudioAvailable: true
+    signal interfaceCue(string name)
+    signal interfaceAudioChanged(bool enabled)
     property string chassisSelectionText: "初始设置"
     property string shooterSelectionText: "初始设置"
     readonly property bool hasActiveRobot: activeRobotLabel !== ""
@@ -75,6 +78,8 @@ Rectangle {
         const index = robotOptions.indexOf(robotType)
         if (controllerSetupVisible || index < 0 || !keyFor(robotType))
             return false
+        if (selection !== index || !robotShortcutPending)
+            interfaceCue("select")
         selection = index
         robotShortcutPending = true
         return true
@@ -153,6 +158,8 @@ Rectangle {
                     hoverEnabled: true
                     onClicked: {
                         root.clearRobotShortcutSelection()
+                        if (!tile.chosen)
+                            root.interfaceCue("select")
                         root.selection = seatIndex
                     }
                     background: Rectangle {
@@ -256,6 +263,7 @@ Rectangle {
             stepSize: 1
             Accessible.name: level.title
             onMoved: level.adjusted(value)
+            onPressedChanged: if (!pressed && root.visible) root.interfaceCue("select")
             background: Rectangle {
                 x: 7
                 width: slider.width - 14
@@ -314,7 +322,11 @@ Rectangle {
                 Layout.fillHeight: true
                 Layout.preferredWidth: 155
                 text: "选手端设置"
-                onClicked: root.controllerSetupVisible = false
+                onClicked: {
+                    if (!selected)
+                        root.interfaceCue("switch")
+                    root.controllerSetupVisible = false
+                }
             }
             TerminalButton {
                 objectName: "controllerSettingsButton"
@@ -324,7 +336,11 @@ Rectangle {
                 Layout.fillHeight: true
                 Layout.preferredWidth: 170
                 text: "自定义控制器"
-                onClicked: root.controllerSetupVisible = true
+                onClicked: {
+                    if (!selected)
+                        root.interfaceCue("switch")
+                    root.controllerSetupVisible = true
+                }
             }
             Item { Layout.fillWidth: true }
             TerminalStatus {
@@ -358,6 +374,7 @@ Rectangle {
         }
         ControllerSetup {
             objectName: "controllerSetup"
+            onInteraction: root.interfaceCue("select")
             anchors.fill: parent
             visible: root.controllerSetupVisible
             link: root.controllerLink
@@ -381,7 +398,10 @@ Rectangle {
                         Layout.fillWidth: true
                         model: ["2026 联调", "2027 超级对抗赛", "2027 联盟赛 3V3", "2027 联盟赛 1V1"]
                         currentIndex: root.matchProfileIndex
-                        onActivated: index => root.matchProfileRequested(index)
+                        onActivated: index => {
+                            root.matchProfileRequested(index)
+                            root.interfaceCue("select")
+                        }
                     }
                     SeatRow { blue: false }
                     SeatRow { blue: true }
@@ -428,28 +448,40 @@ Rectangle {
                         label: "图传来源"
                         TerminalSelect {
                             model: ["新图传", "外部通道"]
-                            onActivated: root.vtChanged(currentText)
+                            onActivated: {
+                                root.interfaceCue("select")
+                                root.vtChanged(currentText)
+                            }
                         }
                     }
                     Option {
                         label: "图传方向"
                         TerminalSelect {
                             model: ["正向", "反向"]
-                            onActivated: root.vtDirectionChanged(currentText)
+                            onActivated: {
+                                root.interfaceCue("select")
+                                root.vtDirectionChanged(currentText)
+                            }
                         }
                     }
                     Option {
                         label: "帧率上限"
                         TerminalSelect {
                             model: ["60 FPS", "120 FPS", "144 FPS"]
-                            onActivated: root.fpsChanged(currentText)
+                            onActivated: {
+                                root.interfaceCue("select")
+                                root.fpsChanged(currentText)
+                            }
                         }
                     }
                     Option {
                         label: "显示模式"
                         TerminalSelect {
                             model: ["全屏", "窗口化"]
-                            onActivated: root.displayModeChanged(currentText)
+                            onActivated: {
+                                root.interfaceCue("select")
+                                root.displayModeChanged(currentText)
+                            }
                         }
                     }
                     Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: "#3b5263" }
@@ -457,21 +489,30 @@ Rectangle {
                         label: "自定义 UI"
                         TerminalSelect {
                             model: ["显示", "隐藏", "清除"]
-                            onActivated: root.uiVisibilityChanged(currentText)
+                            onActivated: {
+                                root.interfaceCue("select")
+                                root.uiVisibilityChanged(currentText)
+                            }
                         }
                     }
                     Option {
                         label: "小地图"
                         TerminalSelect {
                             model: ["显示", "隐藏"]
-                            onActivated: root.miniMapVisibilityChanged(currentIndex === 0)
+                            onActivated: {
+                                root.interfaceCue("select")
+                                root.miniMapVisibilityChanged(currentIndex === 0)
+                            }
                         }
                     }
                     Option {
                         label: "准心显示"
                         TerminalSelect {
                             model: ["显示", "隐藏"]
-                            onActivated: root.crosshairVisibilityChanged(currentIndex === 0)
+                            onActivated: {
+                                root.interfaceCue("select")
+                                root.crosshairVisibilityChanged(currentIndex === 0)
+                            }
                         }
                     }
                 }
@@ -496,6 +537,7 @@ Rectangle {
                             model: ["初始设置", "血量优先", "功率优先", "英雄近战优先", "英雄远程优先"]
                             currentIndex: Math.max(0, model.indexOf(root.chassisSelectionText))
                             onActivated: {
+                                root.interfaceCue("select")
                                 root.chassisSelectionText = currentText
                                 root.applyPerformanceSelection()
                             }
@@ -508,6 +550,7 @@ Rectangle {
                             model: ["初始设置", "冷却优先", "爆发优先", "英雄近战优先", "英雄远程优先"]
                             currentIndex: Math.max(0, model.indexOf(root.shooterSelectionText))
                             onActivated: {
+                                root.interfaceCue("select")
                                 root.shooterSelectionText = currentText
                                 root.applyPerformanceSelection()
                             }
@@ -518,7 +561,10 @@ Rectangle {
                         TerminalSelect {
                             id: operationComboBox
                             model: ["自动", "半自动"]
-                            onActivated: root.applyPerformanceSelection()
+                            onActivated: {
+                                root.interfaceCue("select")
+                                root.applyPerformanceSelection()
+                            }
                         }
                     }
                 }
@@ -547,6 +593,15 @@ Rectangle {
             font.pixelSize: 16
         }
         Item { Layout.fillWidth: true }
+        TerminalButton {
+            objectName: "interfaceAudioToggle"
+            Layout.preferredHeight: 32
+            checkable: true
+            enabled: root.interfaceAudioAvailable
+            selected: enabled && !checked
+            text: selected ? "界面音效  开" : "界面音效  关"
+            onClicked: root.interfaceAudioChanged(!checked)
+        }
         TerminalStatus {
             text: root.controllerLink?.status.forwarding ? "机械臂转发中"
                 : root.controllerLink?.status.previewPort ? "本机联调" : root.controllerLink?.status.inputFresh ? "控制器在线" : "控制器未接入"

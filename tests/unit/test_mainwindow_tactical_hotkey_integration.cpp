@@ -268,13 +268,22 @@ private slots:
   }
 
   void testConsoleSoundAssets() {
-    for (const QString &cue : {"online", "switch", "confirm", "warn", "upgrade"}) {
+    const QStringList cues{"dock", "shutter", "rail", "rack1", "rack3", "rack5", "base",
+                           "outpost", "online", "open", "close", "switch", "select",
+                           "confirm", "warn", "upgrade"};
+    QCOMPARE(QDir(":/console").entryList({"*.wav"}, QDir::Files).size(), cues.size());
+    for (const QString &cue : cues) {
       QFile wav(":/console/" + cue + ".wav");
       QVERIFY(wav.open(QIODevice::ReadOnly));
       const auto header = wav.read(44);
       QCOMPARE(header.left(4), QByteArray("RIFF"));
       QCOMPARE(header.mid(8, 4), QByteArray("WAVE"));
-      QVERIFY(wav.size() > 44 && wav.size() <= 96044);
+      QCOMPARE(header.mid(20, 8), QByteArray::fromHex("0100020080bb0000")); // PCM, stereo, 48 kHz
+      QCOMPARE(header.mid(34, 2), QByteArray::fromHex("1000"));
+      QCOMPARE(header.mid(36, 4), QByteArray("data"));
+      QVERIFY(wav.size() > 44 && wav.size() <= 230444);
+      QVERIFY((wav.size() - 44) % 4 == 0);
+      QVERIFY(wav.readAll().count(char(0)) < wav.size() - 44);
     }
   }
 
@@ -297,6 +306,35 @@ private slots:
     QTRY_COMPARE(game->currentRobotId(), 3);
     QTRY_VERIFY(page->property("commandDashboardActive").toBool());
     QTRY_VERIFY(page->findChild<QQuickItem *>("commandDashboardMap"));
+
+    // Step the animation clock independently of the rendering speed.
+    QSignalSpy cues(page, SIGNAL(interfaceCue(QString)));
+    QVERIFY(cues.isValid());
+    auto checkEntrance = [&](const QStringList &expected) {
+      cues.clear();
+      page->setProperty("nextBeat", 0);
+      for (int ms : {405, 420, 810, 1147, 1330, 1610, 1890, 1930})
+        QVERIFY(QMetaObject::invokeMethod(page, "advanceEntranceAudio", Q_ARG(int, ms)));
+      QStringList actual;
+      for (const auto &cue : cues)
+        actual << cue.first().toString();
+      QCOMPARE(actual, expected);
+    };
+    checkEntrance({"shutter", "rail", "rack5", "base", "outpost", "online"});
+    cues.clear();
+    page->setProperty("nextBeat", 0);
+    QVERIFY(QMetaObject::invokeMethod(page, "advanceEntranceAudio", Q_ARG(int, 1610)));
+    QCOMPARE(cues.size(), 1);
+    QCOMPARE(cues.last().first().toString(), QStringLiteral("outpost"));
+    cues.clear();
+    for (int i = 0; i < 2; ++i)
+      QVERIFY(QMetaObject::invokeMethod(page, "selectRobot", Q_ARG(QVariant, QVariant(3)),
+                                       Q_ARG(QVariant, QVariant(false))));
+    for (int i = 0; i < 2; ++i)
+      QVERIFY(QMetaObject::invokeMethod(page, "clearSelection"));
+    QCOMPARE(cues.size(), 2);
+    QCOMPARE(cues.first().first().toString(), QStringLiteral("select"));
+    QCOMPARE(cues.last().first().toString(), QStringLiteral("close"));
 
     const QString screenshotDir = qEnvironmentVariable("RM_DASHBOARD_SCREENSHOTS");
     if (!screenshotDir.isEmpty())
@@ -508,6 +546,23 @@ private slots:
     QTRY_VERIFY(std::abs(report->parentItem()->height() - (report->y() + report->height()) - 5) < 1);
     QTRY_VERIFY(timeline->property("capacity").toInt() > 4);
     capture("04-blue-leading.png");
+
+    // Export after checking time-limited events. PNG encoding can take longer
+    // than their lifetime, so refresh live inputs on each simulated frame.
+    const QString frames = qEnvironmentVariable("RM_ENTRANCE_FRAME_DIR");
+    if (!frames.isEmpty()) {
+      QVERIFY(QDir().mkpath(frames));
+      for (int i = 0; i < 156; ++i) {
+        stage(4, 98);
+        units(126, 126, 215);
+        game->updateRadarInfo(radar);
+        seekEntrance(qMin(int(entranceDuration), qRound(i * 1000.0 / 60)));
+        QCoreApplication::processEvents();
+        const auto file = QString("entrance-%1.png").arg(i, 3, 10, QChar('0'));
+        QVERIFY(screen->grabFramebuffer().save(QDir(frames).filePath(file)));
+      }
+      units(126, 148, 174);
+    }
 
     auto clickItem = [&](const QString &key) {
       auto *item = findVisualItem(page, key);
@@ -759,6 +814,7 @@ private slots:
       QTRY_VERIFY(page->property("commandDashboardActive").toBool());
       const int cards = profile == RM::MatchProfile::Rmul3v3 ? 3 : 1;
       QCOMPARE(game->dashboardData().value("redRobots").toList().size(), cards);
+      checkEntrance({"shutter", "rail", duel ? "rack1" : "rack3", "online"});
       const auto messages = game->getSystemMessages();
       QVERIFY(std::none_of(messages.cbegin(), messages.cend(), [](const QVariant &message) {
         return message.toMap().value("text").toString().contains(QStringLiteral("空中支援"));
@@ -869,6 +925,12 @@ private slots:
     auto *player = root->findChild<QQuickItem *>("playerSettingsButton");
     auto *setup = root->findChild<QQuickItem *>("controllerSetup");
     QVERIFY(button && player && button->isVisible());
+    QSignalSpy selections(root, SIGNAL(interfaceCue(QString)));
+    QVERIFY(selections.isValid());
+    auto *speaker = root->findChild<QQuickItem *>("interfaceAudioToggle");
+    QVERIFY(speaker);
+    QVERIFY(!speaker->isEnabled()); // test runs with RM_DISABLE_AUDIO=1
+    QCOMPARE(selections.count(), 0);
     QVERIFY(setup && !setup->isVisible());
     const QString output = qEnvironmentVariable("RM_CONTROLLER_SCREENSHOT");
     if (!output.isEmpty()) {
@@ -878,7 +940,11 @@ private slots:
     QVERIFY(QMetaObject::invokeMethod(root, "selectRobotByShortcut",
                                      Q_ARG(QVariant, QVariant(QStringLiteral("R3 - Standard")))));
     QVERIFY(root->property("robotShortcutPending").toBool());
+    QCOMPARE(selections.count(), 1);
+    QCOMPARE(selections.takeFirst().first().toString(), QStringLiteral("select"));
     QVERIFY(QMetaObject::invokeMethod(button, "clicked"));
+    QCOMPARE(selections.count(), 1);
+    QCOMPARE(selections.takeFirst().first().toString(), QStringLiteral("switch"));
     QVERIFY(!root->property("robotShortcutPending").toBool());
     QVERIFY(setup->isVisible());
     auto *monitor = setup->findChild<QQuickItem *>("jointMonitor");
@@ -1220,6 +1286,10 @@ private slots:
         qputenv("RM_BOOT_VIDEO", original);
     });
     RM::MainWindow window;
+    auto *page = window.findChild<QQuickWidget *>("tacticalPageWidget");
+    QVERIFY(page && page->rootObject());
+    QSignalSpy beats(page->rootObject(), SIGNAL(interfaceCue(QString)));
+    QVERIFY(beats.isValid());
     RM::StartupVideo startup(window);
     startup.play();
     QVERIFY(window.isVisible() && window.isFullScreen());
@@ -1228,6 +1298,10 @@ private slots:
     auto *screen = window.findChild<QQuickWidget *>("tacticalPageWidget");
     QVERIFY(screen && screen->rootObject() && screen->isVisible());
     QTRY_COMPARE(screen->rootObject()->property("startupEntranceProgress").toReal(), 1.0);
+    // Real-time playback deliberately skips missed beats on slow runners.
+    QVERIFY(beats.size() >= 2);
+    QCOMPARE(beats.first().first().toString(), QStringLiteral("dock"));
+    QCOMPARE(beats.last().first().toString(), QStringLiteral("online"));
   }
 
   void testStartupHandoffKeepsOneVisibleWindow() {

@@ -28,7 +28,7 @@
 | `resources/crosshair/**` | 可发布 | 已按素材台账中的固定快照批准公开。 |
 | `resources/icons/**` | 可发布 | 已按素材台账中的固定快照批准公开。 |
 | `resources/images/**` | 可发布 | 来自上游公开快照。SPR 角色矢量图依据仓库内的上游头像绘制。2027 地图单独适用下方许可。 |
-| `resources/sounds/**` | 可发布 | 保留原有 31 项，另含下方记录的 5 个指挥屏短音。 |
+| `resources/sounds/**` | 可发布 | 保留原有 31 项，另含下方记录的 16 个指挥屏短音。 |
 | `resources/sundry_icon.png` | 可发布 | 已按素材台账中的固定快照批准公开。 |
 | `sim/server/static/minimap_bg.png` | 可发布 | 已按素材台账中的固定快照批准公开。 |
 | `resources/images-2-*`、`tmp_*.png` | 排除公开发行 | 重复资源、抽取结果或临时对比图，不属于正式发行内容。 |
@@ -47,17 +47,53 @@
 
 ## 2027 指挥屏短音
 
-2026-12-26 为 SPR 客户端制作。使用 OpenAI Sound 生成合成电子音，输入仅为对短脉冲、确认音、警示音和机械升调等听感的文字描述。未使用外部游戏样本、已有音乐、赛事录音或人声。对生成的音效分段、裁切、调音、调整电平并做首尾淡入淡出，最终保存为单声道 48 kHz、16 位 PCM WAV。
+`resources/sounds/console/` 下的 16 个 WAV 使用 48 kHz、16 位立体声 PCM。SPR 对下列采样做了裁剪、变速、滤波和声像处理，叠加合成脉冲及气流声。未提取《红色警戒 2》的游戏文件、对白或音乐。
 
-| 路径 | 用途 |
+| 文件名（省略 .wav） | 触发点 |
 | --- | --- |
-| `resources/sounds/console/online.wav` | 进入指挥屏 |
-| `resources/sounds/console/switch.wav` | 切换界面 |
-| `resources/sounds/console/confirm.wav` | 选车确认 |
-| `resources/sounds/console/warn.wav` | 比赛暂停 |
-| `resources/sounds/console/upgrade.wav` | 本队重装安装成功 |
+| dock、shutter、rail | 红蓝底板合拢、地图开板、下方信息栏展开 |
+| rack5、rack3、rack1 | 超抗、3V3、1V1 的车辆依次入列，每次选用一条 |
+| base、outpost、online | 基地、前哨血条进场及界面就绪 |
+| open、close、switch | 面板开关、视图切换 |
+| select、confirm | 选项变更、选车确认 |
+| warn、upgrade | 比赛暂停、本队重装安装成功 |
 
-来源依据见 [OpenAI 使用条款的内容归属条款](https://openai.com/policies/terms-of-use/)和[服务条款](https://openai.com/policies/service-terms/)。在适用法律允许的范围内，用户享有生成输出的权利。这里使用的是非语音合成音效。上述五项按本清单的公开素材范围随项目再分发，保留本来源说明。原始生成文件和本地片头增强视频均不进入公开快照。
+### 机械和开关采样
+
+Kenney 制作，[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)。以下链接指向 AtomCut 素材库中的包清单，文件位于各包的 `audio/` 子目录。
+
+- [kenney-impact-sounds](https://github.com/novincode/atomcut-library/blob/main/packs/kenney-impact-sounds/pack.json) · `impact-plate-heavy-000.m4a`、`impact-plate-light-000.m4a`、`impact-plate-medium-004.m4a`
+- [kenney-ui-audio](https://github.com/novincode/atomcut-library/blob/main/packs/kenney-ui-audio/pack.json) · `click4.m4a`、`mouseclick1.m4a`、`mouserelease1.m4a`、`switch1.m4a`、`switch13.m4a`、`switch19.m4a`、`switch24.m4a`、`switch28.m4a`、`switch31.m4a`、`switch4.m4a`
+- [kenney-sci-fi-sounds](https://github.com/novincode/atomcut-library/blob/main/packs/kenney-sci-fi-sounds/pack.json) · `engine-circular-002.m4a`、`impact-metal-001.m4a`、`space-engine-low-001.m4a`
+- [kenney-interface-sounds](https://github.com/novincode/atomcut-library/blob/main/packs/kenney-interface-sounds/pack.json) · `scroll-003.m4a`
+
+### 选择和取消的合成音
+
+选中和返回的短脉冲参考了民间项目 [baiiab/red-alert-web](https://github.com/baiiab/red-alert-web) 的 [AudioManager.js](https://github.com/baiiab/red-alert-web/blob/main/src/AudioManager.js) 中的 `playSelect` 和 `playCancel`，离线合成后与机械声混音。保留原项目的 [MIT 许可](https://github.com/baiiab/red-alert-web/blob/main/LICENSE)。
+
+```text
+MIT License
+
+Copyright (c) 2026 baiiab
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 ## 新增素材登记
 

@@ -164,6 +164,8 @@ private slots:
    * @param robotType 机器人类型字符串
    */
   void onMatchProfileRequested(int index);
+  void playCue(const QString &name);
+  void setConsoleAudioEnabled(bool enabled);
   void onSettingsLoginRequested(const QString &robotType);
   void closeSettingsPanel();
   void onSettingsLogoutRequested();
@@ -274,9 +276,9 @@ private:
   void updateSiloPanelVisibility(); // 统一同步飞镖面板的角色/阶段/模式可见性
 
   // --- 音频管理方法 ---
-  enum class Cue { Online, Switch, Confirm, Warning, Upgrade };
-  void playCue(Cue cue);
-  QHash<Cue, QSoundEffect *> m_consoleCues;
+  QHash<QString, QSoundEffect *> m_consoleCues;
+  bool m_consoleAudioEnabled = true;
+  bool m_entranceAudioActive = false;
   QElapsedTimer m_cueClock;
   qreal m_effectVolume = 0.5;
   bool m_secondaryWarmingUp = false;

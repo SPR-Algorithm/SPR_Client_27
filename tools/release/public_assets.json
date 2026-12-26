@@ -45,8 +45,8 @@
       "status": "approved",
       "evidence": "ASSET_LICENSES.md",
       "snapshot": {
-        "file_count": 36,
-        "sha256": "101ad44ff5d42c6433eb2e7eae3dc35413d13ec875fa0d07c4d683fc85ae66a3"
+        "file_count": 47,
+        "sha256": "6bad9aee018766d81867bddbc3e435738de1bca71fc5829c51990f53bac465be"
       }
     },
     {
