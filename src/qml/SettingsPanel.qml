@@ -18,7 +18,7 @@ Rectangle {
     property string activeRobotLabel: ""
     property var controllerLink: null
     property bool controllerSetupVisible: false
-    property bool interfaceAudioAvailable: true
+    property bool interfaceAudioAvailable: false
     signal interfaceCue(string name)
     signal interfaceAudioChanged(bool enabled)
     property string chassisSelectionText: "初始设置"
@@ -599,7 +599,7 @@ Rectangle {
             checkable: true
             enabled: root.interfaceAudioAvailable
             selected: enabled && !checked
-            text: selected ? "界面音效  开" : "界面音效  关"
+            text: !enabled ? "音效未加载" : selected ? "界面音效  开" : "界面音效  关"
             onClicked: root.interfaceAudioChanged(!checked)
         }
         TerminalStatus {

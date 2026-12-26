@@ -348,6 +348,7 @@ set(HEADERS
     src/ui/MainWindowStatePolicy.h
     src/ui/PopupOverlayPolicy.h
     src/ui/MainWindow.h
+    src/ui/LocalAudio.h
     src/widgets/HealthBarWidget.h
     src/widgets/RobotStatusPanel.h
     src/widgets/CrosshairWidget.h

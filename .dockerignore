@@ -1,5 +1,6 @@
 .git
 .gitignore
+resources/local-audio/
 .idea
 .vscode
 .venv

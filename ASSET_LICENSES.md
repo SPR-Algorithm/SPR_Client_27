@@ -32,6 +32,7 @@
 | `resources/sundry_icon.png` | 可发布 | 已按素材台账中的固定快照批准公开。 |
 | `sim/server/static/minimap_bg.png` | 可发布 | 已按素材台账中的固定快照批准公开。 |
 | `resources/images-2-*`、`tmp_*.png` | 排除公开发行 | 重复资源、抽取结果或临时对比图，不属于正式发行内容。 |
+| `resources/local-audio/**` | 仅本地使用 | 用户自行提供的开场音轨和界面音效。由启动脚本读取，不纳入 Git、QRC 或公开运行包。 |
 | `resources/videos/**` | 排除公开发行 | 该目录按仓库规则忽略；发布演示视频应另行脱敏，并取得画面、声音和参与者授权。 |
 | `resources/videos/boot.mp4` | 仅本地使用 | 原版来自 [dsh-robomaster-boot](https://github.com/6ch3oh/dsh-robomaster-boot/tree/a9ebeaee433bddc9863095fa1fb643109b93dcaf)。保留原版画面与声音。片中音乐、赛场镜头和徽标的再分发许可未确认，源码和公开运行包均不附带此文件。 |
 | 官方 PDF | 已从公开树排除 | 属于 DJI/RoboMaster 官方资料。公开可下载不等于允许随仓库再次分发；仓库只保留官方链接、版本和校验信息。 |
@@ -47,7 +48,7 @@
 
 ## 2027 指挥屏短音
 
-`resources/sounds/console/` 下的 16 个 WAV 使用 48 kHz、16 位立体声 PCM。SPR 对下列采样做了裁剪、变速、滤波和声像处理，叠加合成脉冲及气流声。未提取《红色警戒 2》的游戏文件、对白或音乐。
+`resources/sounds/console/` 下的 16 个 WAV 仅在显式设置 `RM_BUILTIN_UI_SFX=1` 时启用。文件使用 48 kHz、16 位立体声 PCM。SPR 对下列采样做了裁剪、变速、滤波和声像处理，叠加合成脉冲及气流声。未提取《红色警戒 2》的游戏文件、对白或音乐。
 
 | 文件名（省略 .wav） | 触发点 |
 | --- | --- |

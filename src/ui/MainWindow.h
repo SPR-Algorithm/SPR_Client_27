@@ -98,6 +98,7 @@ public:
   Q_INVOKABLE void toggleSettingsPanel();
   Q_INVOKABLE bool activateDashboardAction(const QString &action);
   void showAfterStartup();
+  qreal effectVolume() const { return m_effectVolume; }
 
   /**
    * @brief 析构函数

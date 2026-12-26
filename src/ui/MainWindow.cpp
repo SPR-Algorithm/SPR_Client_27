@@ -48,6 +48,7 @@
 #include <cmath>
 
 // --- 项目头文件 ---
+#include "LocalAudio.h"
 #include "../config/ConfigManager.h"
 #include "../core/GameData.h"
 #include "../core/GameConstants.h"
@@ -6201,9 +6202,6 @@ void MainWindow::setupKeyPanels() {
     if (root) {
       connect(root, SIGNAL(interfaceCue(QString)), this, SLOT(playCue(QString)));
       connect(root, SIGNAL(interfaceAudioChanged(bool)), this, SLOT(setConsoleAudioEnabled(bool)));
-      root->setProperty("interfaceAudioAvailable",
-                        !qEnvironmentVariableIntValue("RM_DISABLE_AUDIO") &&
-                        !qEnvironmentVariableIntValue("RM_DISABLE_UI_SFX"));
       connect(root, SIGNAL(matchProfileRequested(int)), this,
               SLOT(onMatchProfileRequested(int)));
       connect(root, SIGNAL(loginRequested(QString)), this,
@@ -6250,8 +6248,8 @@ void MainWindow::setConsoleAudioEnabled(bool enabled) {
 }
 
 void MainWindow::playCue(const QString &name) {
-  auto *effect = m_consoleCues.value(name);
-  if (!effect || !m_consoleAudioEnabled || !m_gameData || !m_gameData->uses2027Protocol())
+  // Navigation still cancels the entrance when a partial pack lacks this cue.
+  if (!m_consoleAudioEnabled || !m_gameData || !m_gameData->uses2027Protocol())
     return;
 
   const bool navigation = name == "open" || name == "close" ||
@@ -6278,7 +6276,8 @@ void MainWindow::playCue(const QString &name) {
   }
 
   // Skip a missed beat instead of replaying it after the decoder catches up.
-  if (m_effectVolume <= 0 || effect->status() != QSoundEffect::Ready || effect->isPlaying())
+  auto *effect = m_consoleCues.value(name);
+  if (!effect || m_effectVolume <= 0 || effect->status() != QSoundEffect::Ready || effect->isPlaying())
     return;
   effect->play();
 }
@@ -6290,13 +6289,28 @@ void MainWindow::setupAudio() {
   }
 
   if (!qEnvironmentVariableIntValue("RM_DISABLE_UI_SFX")) {
-    const QDir bank(QStringLiteral(":/console"));
-    for (const QString &file : bank.entryList({"*.wav"}, QDir::Files)) {
-      auto *sound = new QSoundEffect(this);
-      sound->setVolume(m_effectVolume);
-      sound->setSource(QUrl("qrc:/console/" + file));
-      m_consoleCues.insert(file.chopped(4), sound);
+    QHash<QString, QUrl> sources;
+    if (qEnvironmentVariableIntValue("RM_BUILTIN_UI_SFX") == 1) {
+      const QDir bank(QStringLiteral(":/console"));
+      for (const auto &file : bank.entryList({"*.wav"}, QDir::Files))
+        sources.insert(file.chopped(4), QUrl("qrc:/console/" + file));
+    } else {
+      sources = LocalAudio::cues(LocalAudio::directory());
     }
+    // Reuse a player for aliases, so overlapping animation steps cannot
+    // stack several copies of the same recording.
+    QHash<QUrl, QSoundEffect *> loaded;
+    for (auto it = sources.cbegin(); it != sources.cend(); ++it) {
+      auto *&sound = loaded[it.value()];
+      if (!sound) {
+        sound = new QSoundEffect(this);
+        sound->setVolume(m_effectVolume);
+        sound->setSource(it.value());
+      }
+      m_consoleCues.insert(it.key(), sound);
+    }
+    if (m_qmlSettingsPanel && m_qmlSettingsPanel->rootObject())
+      m_qmlSettingsPanel->rootObject()->setProperty("interfaceAudioAvailable", !loaded.isEmpty());
     connect(m_gameData, &GameData::heavyUpgradeConfirmed, this, [this] { playCue("upgrade"); });
     connect(m_gameData, &GameData::gameStateUpdated, this, [this, paused = false]() mutable {
       const bool next = m_gameData->getCurrentStage() == GameStage::BATTLE && m_gameData->is_paused();

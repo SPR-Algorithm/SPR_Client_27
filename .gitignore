@@ -152,6 +152,7 @@ sim/resources/videos/
 
 # 本地大体积运行素材；公开文档素材由专用清单管理
 resources/videos/
+/resources/local-audio/
 
 # 运行配置可能包含现场地址；公开仓库只跟踪脱敏示例
 /config.json

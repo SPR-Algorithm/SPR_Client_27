@@ -2,11 +2,14 @@
 #include "network/ControllerLink.h"
 #include "ui/MainWindow.h"
 #include "ui/StartupVideo.h"
+#include "ui/LocalAudio.h"
 #include "widgets/GameResultWidget.h"
 #include "widgets/HeroVideoWidget.h"
 #include "widgets/VideoBackgroundWidget.h"
 
 #include <QApplication>
+#include <QAudioOutput>
+#include <QTemporaryDir>
 #include <QDir>
 #include <QFontMetricsF>
 #include <QImage>
@@ -265,6 +268,29 @@ private slots:
                 childStackIndex(clientTarget, tacticalPage));
     QTRY_VERIFY(childStackIndex(clientTarget, tacticalPage) >
                 childStackIndex(clientTarget, timedPopup));
+  }
+
+  void testLocalAudioPack() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir dir(temp.path());
+    QVERIFY(RM::LocalAudio::cues(dir).isEmpty());
+    QVERIFY(RM::LocalAudio::intro(dir).isEmpty());
+    // Exercise lookup using packaged fixtures, without playing anything.
+    for (const auto *file : {"intro.wav", "uslide1.wav", "MenuSlideOut.wav", "umenucl1.wav",
+                             "MenuTab.wav", "base.wav", "unused.wav"})
+      QVERIFY(QFile::copy(":/console/select.wav", dir.filePath(file)));
+    const auto bank = RM::LocalAudio::cues(dir);
+    QCOMPARE(RM::LocalAudio::intro(dir).fileName(), QStringLiteral("intro.wav"));
+    QCOMPARE(bank.value("dock").fileName(), QStringLiteral("uslide1.wav"));
+    QCOMPARE(bank.value("rack3"), bank.value("dock"));
+    QCOMPARE(bank.value("shutter").fileName(), QStringLiteral("MenuSlideOut.wav"));
+    QCOMPARE(bank.value("base").fileName(), QStringLiteral("base.wav"));
+    QCOMPARE(bank.value("switch").fileName(), QStringLiteral("MenuTab.wav"));
+    QCOMPARE(bank.value("select").fileName(), QStringLiteral("umenucl1.wav"));
+    QCOMPARE(bank.value("confirm"), bank.value("select"));
+    QVERIFY(!bank.contains("online") && !bank.contains("warn") && !bank.contains("unused"));
+    QVERIFY(!bank.contains("intro"));
   }
 
   void testConsoleSoundAssets() {
@@ -1302,6 +1328,59 @@ private slots:
     QVERIFY(beats.size() >= 2);
     QCOMPARE(beats.first().first().toString(), QStringLiteral("dock"));
     QCOMPARE(beats.last().first().toString(), QStringLiteral("online"));
+  }
+
+  void testLocalIntroFollowsVideo() {
+    if (qEnvironmentVariableIsEmpty("RM_BOOT_VIDEO"))
+      QSKIP("Set RM_BOOT_VIDEO to a local video for the playback smoke test.");
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    // Silent six-second WAV for the playback clock. Never output to the speakers.
+    const auto path = temp.filePath("intro.wav");
+    QFile wav(path);
+    QVERIFY(wav.open(QIODevice::WriteOnly));
+    QDataStream pcm(&wav);
+    pcm.setByteOrder(QDataStream::LittleEndian);
+    constexpr quint32 bytes = 48000 * 2 * 6;
+    pcm.writeRawData("RIFF", 4);
+    pcm << quint32(36 + bytes);
+    pcm.writeRawData("WAVEfmt ", 8);
+    pcm << quint32(16) << quint16(1) << quint16(1) << quint32(48000) << quint32(96000)
+        << quint16(2) << quint16(16);
+    pcm.writeRawData("data", 4);
+    pcm << bytes;
+    QCOMPARE(wav.write(QByteArray(bytes, 0)), qint64(bytes));
+    wav.close();
+    const auto oldDir = qgetenv("RM_LOCAL_AUDIO_DIR");
+    const auto restore = qScopeGuard([&] {
+      qputenv("RM_DISABLE_AUDIO", "1");
+      if (oldDir.isNull())
+        qunsetenv("RM_LOCAL_AUDIO_DIR");
+      else
+        qputenv("RM_LOCAL_AUDIO_DIR", oldDir);
+    });
+    qputenv("RM_LOCAL_AUDIO_DIR", temp.path().toLocal8Bit());
+    RM::MainWindow window;
+    QVERIFY(QMetaObject::invokeMethod(&window, "onSystemVolumeChanged", Q_ARG(int, 0)));
+    RM::StartupVideo startup(window);
+    qputenv("RM_DISABLE_AUDIO", "0");
+    startup.play();
+    qputenv("RM_DISABLE_AUDIO", "1");
+    auto *video = startup.findChild<QMediaPlayer *>(QString(), Qt::FindDirectChildrenOnly);
+    QPointer<QMediaPlayer> track = startup.findChild<QMediaPlayer *>("introAudio");
+    QVERIFY(video && !video->audioOutput());
+    QVERIFY(track && track->audioOutput());
+    QCOMPARE(track->audioOutput()->volume(), 0.f);
+    QCOMPARE(track->source().fileName(), QStringLiteral("intro.wav"));
+    QTRY_VERIFY_WITH_TIMEOUT(track && track->isPlaying() && track->position() > 0, 5000);
+    video->pause();
+    QTRY_VERIFY(track && !track->isPlaying());
+    video->setPosition(2500);
+    video->play();
+    QTRY_VERIFY(track && track->isPlaying() && qAbs(track->position() - video->position()) < 250);
+    QTest::keyClick(&startup, Qt::Key_Space);
+    QVERIFY(!track || !track->isPlaying());
+    QTRY_VERIFY(!startup.isVisible() && !track);
   }
 
   void testStartupHandoffKeepsOneVisibleWindow() {
