@@ -32,7 +32,7 @@
 | `resources/sundry_icon.png` | 可发布 | 已按素材台账中的固定快照批准公开。 |
 | `sim/server/static/minimap_bg.png` | 可发布 | 已按素材台账中的固定快照批准公开。 |
 | `resources/images-2-*`、`tmp_*.png` | 排除公开发行 | 重复资源、抽取结果或临时对比图，不属于正式发行内容。 |
-| `resources/local-audio/**` | 仅本地使用 | 用户自行提供的开场音轨和界面音效。由启动脚本读取，不纳入 Git、QRC 或公开运行包。 |
+| `resources/local-audio/**` | 仅本地使用 | 用户自行提供的开场音轨和界面音效。由启动脚本定位，不纳入 Git、QRC 或公开运行包。 |
 | `resources/videos/**` | 排除公开发行 | 该目录按仓库规则忽略；发布演示视频应另行脱敏，并取得画面、声音和参与者授权。 |
 | `resources/videos/boot.mp4` | 仅本地使用 | 原版来自 [dsh-robomaster-boot](https://github.com/6ch3oh/dsh-robomaster-boot/tree/a9ebeaee433bddc9863095fa1fb643109b93dcaf)。保留原版画面与声音。片中音乐、赛场镜头和徽标的再分发许可未确认，源码和公开运行包均不附带此文件。 |
 | 官方 PDF | 已从公开树排除 | 属于 DJI/RoboMaster 官方资料。公开可下载不等于允许随仓库再次分发；仓库只保留官方链接、版本和校验信息。 |
@@ -48,53 +48,26 @@
 
 ## 2027 指挥屏短音
 
-`resources/sounds/console/` 下的 16 个 WAV 仅在显式设置 `RM_BUILTIN_UI_SFX=1` 时启用。文件使用 48 kHz、16 位立体声 PCM。SPR 对下列采样做了裁剪、变速、滤波和声像处理，叠加合成脉冲及气流声。未提取《红色警戒 2》的游戏文件、对白或音乐。
+`resources/sounds/console/` 中的 16 个 WAV 使用下列 14 条 [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) 音效。取自各作者在 Freesound 发布的高质量试听文件。逐条截取动作、调整音量并处理首尾，转为 48 kHz、16 位立体声 PCM。不改变音高或速度。没有使用原游戏音轨。
 
-| 文件名（省略 .wav） | 触发点 |
-| --- | --- |
-| dock、shutter、rail | 红蓝底板合拢、地图开板、下方信息栏展开 |
-| rack5、rack3、rack1 | 超抗、3V3、1V1 的车辆依次入列，每次选用一条 |
-| base、outpost、online | 基地、前哨血条进场及界面就绪 |
-| open、close、switch | 面板开关、视图切换 |
-| select、confirm | 选项变更、选车确认 |
-| warn、upgrade | 比赛暂停、本队重装安装成功 |
+| 客户端文件 | 来源 | 作者 |
+| --- | --- | --- |
+| `rail.wav`、`open.wav` | [Metallic Whoosh.wav](https://freesound.org/people/MissCellany/sounds/240640/) | `MissCellany` |
+| `confirm.wav` | [Electronic Lock Opening.wav](https://freesound.org/people/rbn_yng/sounds/274094/) | `rbn_yng` |
+| `online.wav` | [Sci Fi Interface](https://freesound.org/people/Jofae/sounds/367997/) | `Jofae` |
+| `dock.wav` | [Pressurized Door Opening](https://freesound.org/people/NeoSpica/sounds/425090/) | `NeoSpica` |
+| `outpost.wav` | [Bolt lock.WAV](https://freesound.org/people/DDT197/sounds/445774/) | `DDT197` |
+| `switch.wav` | [slide_big_4.wav](https://freesound.org/people/blaukreuz/sounds/459641/) | `blaukreuz` |
+| `rack3.wav` | [slide_big_2.wav](https://freesound.org/people/blaukreuz/sounds/459643/) | `blaukreuz` |
+| `rack5.wav` | [slide_big_1.wav](https://freesound.org/people/blaukreuz/sounds/459644/) | `blaukreuz` |
+| `rack1.wav` | [slide_big_5.wav](https://freesound.org/people/blaukreuz/sounds/459646/) | `blaukreuz` |
+| `select.wav` | [menu move3](https://freesound.org/people/Tissman/sounds/574592/) | `Tissman` |
+| `shutter.wav`、`close.wav` | [Sci_fi_Door.wav](https://freesound.org/people/_Creature_/sounds/642709/) | `_Creature_` |
+| `upgrade.wav` | [Sci-Fi Mechanical Door](https://freesound.org/people/CheatinSloth/sounds/739197/) | `CheatinSloth` |
+| `base.wav` | [Lab Door Open and Close Industrial Sci-Fi Games](https://freesound.org/people/kentspublicdomain/sounds/799198/) | `kentspublicdomain` |
+| `warn.wav` | [01 - Alarms & Beeps - Cannot Execute A](https://freesound.org/people/Snoops_Audio1/sounds/807650/) | `Snoops_Audio1` |
 
-### 机械和开关采样
-
-Kenney 制作，[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)。以下链接指向 AtomCut 素材库中的包清单，文件位于各包的 `audio/` 子目录。
-
-- [kenney-impact-sounds](https://github.com/novincode/atomcut-library/blob/main/packs/kenney-impact-sounds/pack.json) · `impact-plate-heavy-000.m4a`、`impact-plate-light-000.m4a`、`impact-plate-medium-004.m4a`
-- [kenney-ui-audio](https://github.com/novincode/atomcut-library/blob/main/packs/kenney-ui-audio/pack.json) · `click4.m4a`、`mouseclick1.m4a`、`mouserelease1.m4a`、`switch1.m4a`、`switch13.m4a`、`switch19.m4a`、`switch24.m4a`、`switch28.m4a`、`switch31.m4a`、`switch4.m4a`
-- [kenney-sci-fi-sounds](https://github.com/novincode/atomcut-library/blob/main/packs/kenney-sci-fi-sounds/pack.json) · `engine-circular-002.m4a`、`impact-metal-001.m4a`、`space-engine-low-001.m4a`
-- [kenney-interface-sounds](https://github.com/novincode/atomcut-library/blob/main/packs/kenney-interface-sounds/pack.json) · `scroll-003.m4a`
-
-### 选择和取消的合成音
-
-选中和返回的短脉冲参考了民间项目 [baiiab/red-alert-web](https://github.com/baiiab/red-alert-web) 的 [AudioManager.js](https://github.com/baiiab/red-alert-web/blob/main/src/AudioManager.js) 中的 `playSelect` 和 `playCancel`，离线合成后与机械声混音。保留原项目的 [MIT 许可](https://github.com/baiiab/red-alert-web/blob/main/LICENSE)。
-
-```text
-MIT License
-
-Copyright (c) 2026 baiiab
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
+片头优先使用本机单独提供的 `intro.*`，没有时播放视频自身的音轨。视频和本机音轨不随项目发行。文件位置和开关见[开场和菜单](docs/getting-started/optional-audio-pack.md#开场和菜单)。
 
 ## 新增素材登记
 

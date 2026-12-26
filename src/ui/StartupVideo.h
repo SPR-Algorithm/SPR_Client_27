@@ -21,6 +21,7 @@ protected:
 
 private:
   void finish(const char *reason);
+  void setIntroTrack(const QUrl &track);
   void syncIntroAudio();
 
   MainWindow &m_window;

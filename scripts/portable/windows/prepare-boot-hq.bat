@@ -10,7 +10,7 @@ if not exist "boot.mp4" (
   exit /b 1
 )
 rem Prepare once, offline. Keep the original and never publish a partial encode.
-"%FFMPEG%" -nostdin -y -hide_banner -loglevel error -stats -i "boot.mp4" -map 0:v:0 -an -sn -dn ^
+"%FFMPEG%" -nostdin -y -hide_banner -loglevel error -stats -i "boot.mp4" -map 0:v:0 -map 0:a:0? -codec:a copy -sn -dn ^
   -vf "scale=2560:1440:flags=lanczos+accurate_rnd,unsharp=5:5:0.44:3:3:0,setsar=1" ^
   -codec:v libx264 -preset veryfast -crf 15 -threads 6 -pix_fmt yuv420p -movflags +faststart "boot-hq.partial.mp4"
 if errorlevel 1 (

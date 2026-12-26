@@ -70,16 +70,16 @@ cmake --build build/linux --parallel 4
 ### 启动动画
 
 - 把 [dsh-robomaster-boot 的原版视频](https://github.com/6ch3oh/dsh-robomaster-boot/blob/a9ebeaee433bddc9863095fa1fb643109b93dcaf/assets/boot.mp4) 下载为 `boot.mp4`。双击 `start-windows.bat` 时，脚本会找**项目根目录**下的 `resources/videos/boot.mp4`。直接运行可执行文件时，把视频放到**可执行文件旁**的 `resources/videos/`。
-- Windows 高清版可选。原片放好后，双击一次 [prepare-boot-hq.bat](../../scripts/portable/windows/prepare-boot-hq.bat)，等转码结束。脚本需要 UCRT64 或 PATH 中的 FFmpeg。它保留原片，另存静音的 2560×1440 等比放大锐化版。以后双击 `start-windows.bat` 会优先用同目录的 `boot-hq.mp4`。若已指定 `RM_BOOT_VIDEO`，以指定路径为准。
-- 普通版和高清版共用[本地开场音轨](optional-audio-pack.md#开场和菜单)。按任意键同时跳过视频和声音。跳过用的按键不会同时触发客户端快捷键。视频最后一帧在同一窗口淡出，红蓝底色合拢，地图上下开板，随后显示战况和阵容。顶部先滑入基地血条，再滑入前哨血条。
-- 缺少视频时直接进客户端。需要手动关闭开场视频时，可在启动环境中设 `RM_SKIP_BOOT=1`。
+- Windows 高清版可选。原片放好后，双击一次 [prepare-boot-hq.bat](../../scripts/portable/windows/prepare-boot-hq.bat)，等转码结束。脚本需要 UCRT64 或 PATH 中的 FFmpeg。它保留原片，另存保留原音轨的 2560×1440 等比放大锐化版。以后双击 `start-windows.bat` 会优先用同目录的 `boot-hq.mp4`。若已指定 `RM_BOOT_VIDEO`，以指定路径为准。
+- 默认播放视频原声。要换音乐，放一份 [intro.mp3](optional-audio-pack.md#开场和菜单) 即可。按任意键同时跳过视频和声音。跳过用的按键不会同时触发客户端快捷键。视频最后一帧在同一窗口淡出，红蓝底色合拢，地图上下开板，随后显示战况和阵容。顶部先滑入基地血条，再滑入前哨血条。
+- 缺少视频时直接进客户端。只想静音片头，设 `RM_MUTE_BOOT=1`。跳过整个片头，设 `RM_SKIP_BOOT=1`。
 
 ### 比赛中怎么用
 
 - 在 2027 指挥屏下方点按钮切换视图。点「战况」可停留查看，点返回或按 `Esc` 关闭。按住 `Tab` 则松手就返回。
 - 看底栏的裁判、战况和雷达状态。中断后旧数字仅供参考。裁判恢复前，客户端暂停判断哪队领先。
 - 联盟赛两侧可查看近一分钟的控制度或血量。鼠标移到一条曲线上，另一边同步选中同一秒。断报处留空。
-- [开场和菜单音效](optional-audio-pack.md#开场和菜单)放在 `resources/local-audio/`，放好后重启即可。未提供的声音保持静默。中途打开设置或切换视图会停止剩余的进场音效。
+- 2027 指挥屏内置开板、车列滑入、血条锁定、选车和切换面板音效。想换其中某一声，按[文件名对照表](optional-audio-pack.md#开场和菜单)放在 `resources/local-audio/`，重启即可。中途打开设置或切换视图会停止剩余的进场音效。
 - 按 `P` → 底部「界面音效」可在本次运行中关闭进场、面板切换、选车、暂停和重装安装提示音。赛事播报仍保留。再点一次恢复。「音效未加载」表示未找到菜单音效或启动时已禁用。
 - 如需从启动起就关闭这些提示音，在项目根目录的 CMD 中依次执行以下两行。
 

@@ -6289,14 +6289,8 @@ void MainWindow::setupAudio() {
   }
 
   if (!qEnvironmentVariableIntValue("RM_DISABLE_UI_SFX")) {
-    QHash<QString, QUrl> sources;
-    if (qEnvironmentVariableIntValue("RM_BUILTIN_UI_SFX") == 1) {
-      const QDir bank(QStringLiteral(":/console"));
-      for (const auto &file : bank.entryList({"*.wav"}, QDir::Files))
-        sources.insert(file.chopped(4), QUrl("qrc:/console/" + file));
-    } else {
-      sources = LocalAudio::cues(LocalAudio::directory());
-    }
+    const auto sources = LocalAudio::resolvedCues(LocalAudio::directory(),
+        qEnvironmentVariableIntValue("RM_BUILTIN_UI_SFX") == 1);
     // Reuse a player for aliases, so overlapping animation steps cannot
     // stack several copies of the same recording.
     QHash<QUrl, QSoundEffect *> loaded;

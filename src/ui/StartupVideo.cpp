@@ -60,28 +60,29 @@ void StartupVideo::play() {
   connect(m_player, &QMediaPlayer::errorOccurred, this,
           [this](QMediaPlayer::Error, const QString &) { finish("playback error"); });
 
-  // The regular and upscaled videos can share one local soundtrack.
-  // Keep the video's embedded audio disconnected to avoid a second voice.
-  if (!qEnvironmentVariableIntValue("RM_DISABLE_AUDIO")) {
+  if (!qEnvironmentVariableIntValue("RM_DISABLE_AUDIO") &&
+      !qEnvironmentVariableIntValue("RM_MUTE_BOOT")) {
     const auto track = LocalAudio::intro(LocalAudio::directory());
     if (!track.isEmpty()) {
-      m_introAudio = new QMediaPlayer(m_player);
-      m_introAudio->setObjectName(QStringLiteral("introAudio"));
-      auto *output = new QAudioOutput(m_introAudio);
+      setIntroTrack(track);
+    } else {
+      auto *output = new QAudioOutput(m_player);
       output->setVolume(m_window.effectVolume());
-      m_introAudio->setAudioOutput(output);
-      connect(m_introAudio, &QMediaPlayer::errorOccurred, this,
-              [](QMediaPlayer::Error, const QString &error) {
-                qWarning() << "Startup soundtrack unavailable:" << error;
-              });
-      connect(m_introAudio, &QMediaPlayer::mediaStatusChanged, this,
-              [this](QMediaPlayer::MediaStatus status) {
-                if (status == QMediaPlayer::LoadedMedia)
-                  syncIntroAudio();
-              });
-      connect(m_player, &QMediaPlayer::playbackStateChanged, this, &StartupVideo::syncIntroAudio);
-      connect(m_player, &QMediaPlayer::positionChanged, this, &StartupVideo::syncIntroAudio);
-      m_introAudio->setSource(track);
+      m_player->setAudioOutput(output);
+
+      // Older HQ exports discarded audio. Reuse the sibling original only
+      // for those files, keeping a single playback clock for normal videos.
+      const QFileInfo original(videoFile.dir(), QStringLiteral("boot.mp4"));
+      if (videoFile.fileName() == "boot-hq.mp4" && original.isFile() && original.isReadable()) {
+        connect(m_player, &QMediaPlayer::mediaStatusChanged, this,
+                [this, original](QMediaPlayer::MediaStatus status) {
+          if (status == QMediaPlayer::LoadedMedia && m_playingIntro &&
+              !m_player->hasAudio() && !m_introAudio) {
+            m_player->setAudioOutput(nullptr);
+            setIntroTrack(QUrl::fromLocalFile(original.absoluteFilePath()));
+          }
+        });
+      }
     }
   }
 
@@ -99,6 +100,26 @@ void StartupVideo::play() {
   m_player->setSource(QUrl::fromLocalFile(videoFile.absoluteFilePath()));
   if (m_playingIntro)
     m_player->play();
+}
+
+void StartupVideo::setIntroTrack(const QUrl &track) {
+  m_introAudio = new QMediaPlayer(m_player);
+  m_introAudio->setObjectName(QStringLiteral("introAudio"));
+  auto *output = new QAudioOutput(m_introAudio);
+  output->setVolume(m_window.effectVolume());
+  m_introAudio->setAudioOutput(output);
+  connect(m_introAudio, &QMediaPlayer::errorOccurred, this,
+          [](QMediaPlayer::Error, const QString &error) {
+            qWarning() << "Startup soundtrack unavailable:" << error;
+          });
+  connect(m_introAudio, &QMediaPlayer::mediaStatusChanged, this,
+          [this](QMediaPlayer::MediaStatus status) {
+            if (status == QMediaPlayer::LoadedMedia)
+              syncIntroAudio();
+          });
+  connect(m_player, &QMediaPlayer::playbackStateChanged, this, &StartupVideo::syncIntroAudio);
+  connect(m_player, &QMediaPlayer::positionChanged, this, &StartupVideo::syncIntroAudio);
+  m_introAudio->setSource(track);
 }
 
 void StartupVideo::syncIntroAudio() {
@@ -184,6 +205,8 @@ void StartupVideo::finish(const char *reason) {
   if (!m_playingIntro)
     return;
   m_playingIntro = false;
+  if (auto *output = m_player->audioOutput())
+    output->setMuted(true);
   if (m_introAudio) {
     m_introAudio->stop();
     m_introAudio = nullptr;

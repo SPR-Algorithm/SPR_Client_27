@@ -9,6 +9,11 @@
 
 #include <QApplication>
 #include <QAudioOutput>
+#include <QSoundEffect>
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+#include <QAudioBuffer>
+#include <QAudioBufferOutput>
+#endif
 #include <QTemporaryDir>
 #include <QDir>
 #include <QFontMetricsF>
@@ -291,6 +296,11 @@ private slots:
     QCOMPARE(bank.value("confirm"), bank.value("select"));
     QVERIFY(!bank.contains("online") && !bank.contains("warn") && !bank.contains("unused"));
     QVERIFY(!bank.contains("intro"));
+    const auto resolved = RM::LocalAudio::resolvedCues(dir);
+    QCOMPARE(resolved.size(), 16);
+    QCOMPARE(resolved.value("base"), bank.value("base"));
+    QCOMPARE(resolved.value("warn"), QUrl("qrc:/console/warn.wav"));
+    QCOMPARE(RM::LocalAudio::resolvedCues(dir, true).value("base"), QUrl("qrc:/console/base.wav"));
   }
 
   void testConsoleSoundAssets() {
@@ -1328,6 +1338,80 @@ private slots:
     QVERIFY(beats.size() >= 2);
     QCOMPARE(beats.first().first().toString(), QStringLiteral("dock"));
     QCOMPARE(beats.last().first().toString(), QStringLiteral("online"));
+  }
+
+  void testEmbeddedStartupSoundAndDashboardPlayback() {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+    if (qEnvironmentVariableIsEmpty("RM_VERIFY_BOOT_AUDIO") || qEnvironmentVariableIsEmpty("RM_BOOT_VIDEO"))
+      QSKIP("Set RM_VERIFY_BOOT_AUDIO=1 and RM_BOOT_VIDEO to test an audible local clip.");
+    QTemporaryDir empty;
+    QVERIFY(empty.isValid());
+    const auto oldDir = qgetenv("RM_LOCAL_AUDIO_DIR");
+    const auto restore = qScopeGuard([&] {
+      qputenv("RM_DISABLE_AUDIO", "1");
+      qputenv("RM_MATCH_PROFILE", "legacy2026");
+      if (oldDir.isNull())
+        qunsetenv("RM_LOCAL_AUDIO_DIR");
+      else
+        qputenv("RM_LOCAL_AUDIO_DIR", oldDir);
+    });
+    qputenv("RM_LOCAL_AUDIO_DIR", empty.path().toLocal8Bit());
+    qputenv("RM_MATCH_PROFILE", "rmuc2027");
+    qputenv("RM_DISABLE_AUDIO", "0");
+    QStringList played;
+    RM::MainWindow window;
+    for (auto *output : window.findChildren<QAudioOutput *>())
+      output->setMuted(true);
+    QList<QSoundEffect *> effects;
+    for (auto *effect : window.findChildren<QSoundEffect *>()) {
+      effect->setMuted(true);
+      if (!effect->source().path().startsWith("/console/"))
+        continue; // Exclude the independent match announcement and result players.
+      effects.append(effect);
+      connect(effect, &QSoundEffect::playingChanged, &window, [&, effect] {
+        if (effect->isPlaying())
+          played << effect->source().fileName().chopped(4);
+      });
+    }
+    QCOMPARE(effects.size(), 16);
+    QTRY_VERIFY_WITH_TIMEOUT(std::all_of(effects.begin(), effects.end(), [](QSoundEffect *fx) {
+      return fx->status() == QSoundEffect::Ready && fx->volume() > 0;
+    }), 5000);
+
+    // Inspect decoded PCM before the muted output, without changing system volume.
+    RM::StartupVideo startup(window);
+    QVERIFY(QMetaObject::invokeMethod(&window, "onSystemVolumeChanged", Q_ARG(int, 0)));
+    startup.play();
+    auto *video = startup.findChild<QMediaPlayer *>(QString(), Qt::FindDirectChildrenOnly);
+    QVERIFY(video && video->audioOutput());
+    video->audioOutput()->setMuted(true);
+    QVERIFY(QMetaObject::invokeMethod(&window, "onSystemVolumeChanged", Q_ARG(int, 50)));
+    auto *tap = new QAudioBufferOutput(video);
+    qint64 audibleUs = 0;
+    connect(tap, &QAudioBufferOutput::audioBufferReceived, &startup, [&](const QAudioBuffer &pcm) {
+      if (!pcm.isValid())
+        return;
+      const auto *bytes = pcm.constData<unsigned char>();
+      if (std::any_of(bytes, bytes + pcm.byteCount(), [](unsigned char b) { return b != 0; }))
+        audibleUs += pcm.duration();
+    });
+    video->setAudioBufferOutput(tap);
+    QTRY_VERIFY_WITH_TIMEOUT(video->hasAudio() && audibleUs > 250000, 6000);
+    QVERIFY(!startup.findChild<QMediaPlayer *>("introAudio"));
+    QVERIFY(played.isEmpty());
+    video->setPosition(video->duration() - 650);
+    QTRY_VERIFY_WITH_TIMEOUT(!startup.isVisible(), 5000);
+    QTRY_VERIFY(played.contains("online"));
+    qInfo() << "Non-silent PCM microseconds:" << audibleUs << "played cues:" << played;
+    QVERIFY(played.contains("dock") && played.contains("shutter"));
+    window.toggleSettingsPanel();
+    QTRY_VERIFY(played.contains("open"));
+    QTest::qWait(180);
+    window.toggleSettingsPanel();
+    QTRY_VERIFY(played.contains("close"));
+#else
+    QSKIP("Qt 6.8+ needed for decoded audio tap.");
+#endif
   }
 
   void testLocalIntroFollowsVideo() {
