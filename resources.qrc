@@ -1,4 +1,22 @@
 <RCC>
+    <qresource prefix="/console">
+        <file alias="dock.wav">resources/sounds/console/dock.wav</file>
+        <file alias="shutter.wav">resources/sounds/console/shutter.wav</file>
+        <file alias="rail.wav">resources/sounds/console/rail.wav</file>
+        <file alias="rack1.wav">resources/sounds/console/rack1.wav</file>
+        <file alias="rack3.wav">resources/sounds/console/rack3.wav</file>
+        <file alias="rack5.wav">resources/sounds/console/rack5.wav</file>
+        <file alias="base.wav">resources/sounds/console/base.wav</file>
+        <file alias="outpost.wav">resources/sounds/console/outpost.wav</file>
+        <file alias="online.wav">resources/sounds/console/online.wav</file>
+        <file alias="open.wav">resources/sounds/console/open.wav</file>
+        <file alias="close.wav">resources/sounds/console/close.wav</file>
+        <file alias="switch.wav">resources/sounds/console/switch.wav</file>
+        <file alias="select.wav">resources/sounds/console/select.wav</file>
+        <file alias="confirm.wav">resources/sounds/console/confirm.wav</file>
+        <file alias="upgrade.wav">resources/sounds/console/upgrade.wav</file>
+        <file alias="warn.wav">resources/sounds/console/warn.wav</file>
+    </qresource>
     <qresource prefix="/images">
         <file alias="rune_tab/rune_tab_red.png">resources/images/rune_tab/rune_tab_red.png</file>
         <file alias="rune_tab/key_able.png">resources/images/rune_tab/key_able.png</file>

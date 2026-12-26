@@ -6,6 +6,7 @@ import QtQuick.Controls.Fusion as Fusion
 import QtQuick.Layouts
 import QtQuick.Controls as Controls
 import "Tactical/DashboardFormat.js" as Format
+import "Tactical" as Tactical
 
 Rectangle {
     id: root
@@ -18,6 +19,10 @@ Rectangle {
     property string activeRobotLabel: ""
     property var controllerLink: null
     property bool controllerSetupVisible: false
+    property bool interfaceAudioAvailable: false
+    signal interfaceCue(string name)
+    signal seatPreview(string seat)
+    signal interfaceAudioChanged(bool enabled)
     property string chassisSelectionText: "初始设置"
     property string shooterSelectionText: "初始设置"
     readonly property bool hasActiveRobot: activeRobotLabel !== ""
@@ -40,6 +45,7 @@ Rectangle {
         if (controllerSetupVisible && controllerLink)
             controllerLink.refreshPorts()
         enterPage.restart()
+        if (setupRail) setupRail.sweep()
     }
     onVisibleChanged: {
         if (!visible) {
@@ -75,6 +81,10 @@ Rectangle {
         const index = robotOptions.indexOf(robotType)
         if (controllerSetupVisible || index < 0 || !keyFor(robotType))
             return false
+        if (selection !== index || !robotShortcutPending) {
+            interfaceCue("select")
+            seatPreview(robotType.slice(0, 2))
+        }
         selection = index
         robotShortcutPending = true
         return true
@@ -144,6 +154,18 @@ Rectangle {
                     readonly property string seat: root.robotOptions[seatIndex] ?? ""
                     readonly property int number: Number(seat.charAt(1))
                     readonly property bool chosen: root.selection === seatIndex
+                    property real lockPhase: 1
+                    onChosenChanged: {
+                        if (chosen && visible) lockIn.restart()
+                        else { lockIn.stop(); lockPhase = 1 }
+                    }
+                    NumberAnimation {
+                        id: lockIn
+                        target: tile
+                        property: "lockPhase"
+                        from: 0; to: 1
+                        duration: 1130
+                    }
                     objectName: "seat" + seat.slice(0, 2)
                     text: root.seatTitle(seat)
                     Accessible.name: text
@@ -153,6 +175,9 @@ Rectangle {
                     hoverEnabled: true
                     onClicked: {
                         root.clearRobotShortcutSelection()
+                        if (!tile.chosen)
+                            root.interfaceCue("select")
+                        root.seatPreview(tile.seat.slice(0, 2))
                         root.selection = seatIndex
                     }
                     background: Rectangle {
@@ -162,6 +187,28 @@ Rectangle {
                         radius: 3
                         clip: true
                         Behavior on color { ColorAnimation { duration: 100 } }
+                        // Optical pass behind the portrait. Never delay the selected state.
+                        Rectangle {
+                            visible: tile.chosen && tile.lockPhase < 1
+                            height: parent.height * 1.6
+                            width: parent.width * .66
+                            anchors.verticalCenter: parent.verticalCenter
+                            x: (parent.width + 2 * width) * (row.blue ? 1 - tile.lockPhase : tile.lockPhase) - width * 1.5
+                            rotation: row.blue ? -21 : 21
+                            gradient: Gradient {
+                                orientation: Gradient.Horizontal
+                                GradientStop { position: 0; color: "transparent" }
+                                GradientStop { position: .66; color: Qt.alpha(row.tint, .25) }
+                                GradientStop { position: .70; color: Qt.alpha("#effaff", .54) }
+                                GradientStop { position: .74; color: Qt.alpha(row.tint, .16) }
+                                GradientStop { position: 1; color: "transparent" }
+                            }
+                        }
+                        Tactical.SignalRail {
+                            active: tile.chosen
+                            accent: row.tint
+                            reverse: row.blue
+                        }
                         Rectangle {
                             x: -parent.width * .38
                             y: -20
@@ -185,6 +232,7 @@ Rectangle {
                         Image {
                             anchors.horizontalCenter: parent.horizontalCenter
                             y: 12
+                            scale: 1 + .095 * Math.sin(Math.min(1, tile.lockPhase * 1.48) * Math.PI)
                             width: Math.min(90, parent.width - 4)
                             height: 49
                             sourceSize.width: 180
@@ -192,6 +240,19 @@ Rectangle {
                             source: tile.number === 2 ? Format.portrait(row.blue, 1, false)
                                 : Format.portrait(row.blue, tile.number,
                                     root.matchProfileIndex === 0 && tile.number === 1 ? true : undefined)
+                        }
+                        Repeater {
+                            model: tile.chosen ? 4 : 0
+                            Item {
+                                required property int index
+                                readonly property real pad: 6 + 10 * Math.pow(1 - tile.lockPhase, 4)
+                                x: index % 2 ? parent.width - pad : pad
+                                y: index < 2 ? pad + 2 : parent.height - pad
+                                rotation: [0, 90, 270, 180][index]
+                                opacity: .52 + .45 * Math.sin(tile.lockPhase * Math.PI)
+                                Rectangle { width: 8; height: 1; color: row.tint }
+                                Rectangle { width: 1; height: 8; color: row.tint }
+                            }
                         }
                         Rectangle {
                             x: 5
@@ -256,6 +317,7 @@ Rectangle {
             stepSize: 1
             Accessible.name: level.title
             onMoved: level.adjusted(value)
+            onPressedChanged: if (!pressed && root.visible) root.interfaceCue("select")
             background: Rectangle {
                 x: 7
                 width: slider.width - 14
@@ -281,6 +343,13 @@ Rectangle {
         y: 1
         width: parent.width - 2
         height: 76
+        Tactical.SignalRail {
+            id: setupRail
+            objectName: "settingsPulse"
+            ambient: true
+            accent: root.controllerSetupVisible ? root.accent : root.seatColor
+            reverse: root.controllerSetupVisible
+        }
         gradient: Gradient {
             orientation: Gradient.Horizontal
             GradientStop { position: 0; color: "#243e52" }
@@ -314,7 +383,11 @@ Rectangle {
                 Layout.fillHeight: true
                 Layout.preferredWidth: 155
                 text: "选手端设置"
-                onClicked: root.controllerSetupVisible = false
+                onClicked: {
+                    if (!selected)
+                        root.interfaceCue("switch")
+                    root.controllerSetupVisible = false
+                }
             }
             TerminalButton {
                 objectName: "controllerSettingsButton"
@@ -324,7 +397,11 @@ Rectangle {
                 Layout.fillHeight: true
                 Layout.preferredWidth: 170
                 text: "自定义控制器"
-                onClicked: root.controllerSetupVisible = true
+                onClicked: {
+                    if (!selected)
+                        root.interfaceCue("switch")
+                    root.controllerSetupVisible = true
+                }
             }
             Item { Layout.fillWidth: true }
             TerminalStatus {
@@ -358,6 +435,7 @@ Rectangle {
         }
         ControllerSetup {
             objectName: "controllerSetup"
+            onInteraction: root.interfaceCue("select")
             anchors.fill: parent
             visible: root.controllerSetupVisible
             link: root.controllerLink
@@ -381,7 +459,10 @@ Rectangle {
                         Layout.fillWidth: true
                         model: ["2026 联调", "2027 超级对抗赛", "2027 联盟赛 3V3", "2027 联盟赛 1V1"]
                         currentIndex: root.matchProfileIndex
-                        onActivated: index => root.matchProfileRequested(index)
+                        onActivated: index => {
+                            root.matchProfileRequested(index)
+                            root.interfaceCue("select")
+                        }
                     }
                     SeatRow { blue: false }
                     SeatRow { blue: true }
@@ -428,28 +509,40 @@ Rectangle {
                         label: "图传来源"
                         TerminalSelect {
                             model: ["新图传", "外部通道"]
-                            onActivated: root.vtChanged(currentText)
+                            onActivated: {
+                                root.interfaceCue("select")
+                                root.vtChanged(currentText)
+                            }
                         }
                     }
                     Option {
                         label: "图传方向"
                         TerminalSelect {
                             model: ["正向", "反向"]
-                            onActivated: root.vtDirectionChanged(currentText)
+                            onActivated: {
+                                root.interfaceCue("select")
+                                root.vtDirectionChanged(currentText)
+                            }
                         }
                     }
                     Option {
                         label: "帧率上限"
                         TerminalSelect {
                             model: ["60 FPS", "120 FPS", "144 FPS"]
-                            onActivated: root.fpsChanged(currentText)
+                            onActivated: {
+                                root.interfaceCue("select")
+                                root.fpsChanged(currentText)
+                            }
                         }
                     }
                     Option {
                         label: "显示模式"
                         TerminalSelect {
                             model: ["全屏", "窗口化"]
-                            onActivated: root.displayModeChanged(currentText)
+                            onActivated: {
+                                root.interfaceCue("select")
+                                root.displayModeChanged(currentText)
+                            }
                         }
                     }
                     Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: "#3b5263" }
@@ -457,21 +550,30 @@ Rectangle {
                         label: "自定义 UI"
                         TerminalSelect {
                             model: ["显示", "隐藏", "清除"]
-                            onActivated: root.uiVisibilityChanged(currentText)
+                            onActivated: {
+                                root.interfaceCue("select")
+                                root.uiVisibilityChanged(currentText)
+                            }
                         }
                     }
                     Option {
                         label: "小地图"
                         TerminalSelect {
                             model: ["显示", "隐藏"]
-                            onActivated: root.miniMapVisibilityChanged(currentIndex === 0)
+                            onActivated: {
+                                root.interfaceCue("select")
+                                root.miniMapVisibilityChanged(currentIndex === 0)
+                            }
                         }
                     }
                     Option {
                         label: "准心显示"
                         TerminalSelect {
                             model: ["显示", "隐藏"]
-                            onActivated: root.crosshairVisibilityChanged(currentIndex === 0)
+                            onActivated: {
+                                root.interfaceCue("select")
+                                root.crosshairVisibilityChanged(currentIndex === 0)
+                            }
                         }
                     }
                 }
@@ -496,6 +598,7 @@ Rectangle {
                             model: ["初始设置", "血量优先", "功率优先", "英雄近战优先", "英雄远程优先"]
                             currentIndex: Math.max(0, model.indexOf(root.chassisSelectionText))
                             onActivated: {
+                                root.interfaceCue("select")
                                 root.chassisSelectionText = currentText
                                 root.applyPerformanceSelection()
                             }
@@ -508,6 +611,7 @@ Rectangle {
                             model: ["初始设置", "冷却优先", "爆发优先", "英雄近战优先", "英雄远程优先"]
                             currentIndex: Math.max(0, model.indexOf(root.shooterSelectionText))
                             onActivated: {
+                                root.interfaceCue("select")
                                 root.shooterSelectionText = currentText
                                 root.applyPerformanceSelection()
                             }
@@ -518,7 +622,10 @@ Rectangle {
                         TerminalSelect {
                             id: operationComboBox
                             model: ["自动", "半自动"]
-                            onActivated: root.applyPerformanceSelection()
+                            onActivated: {
+                                root.interfaceCue("select")
+                                root.applyPerformanceSelection()
+                            }
                         }
                     }
                 }
@@ -547,6 +654,15 @@ Rectangle {
             font.pixelSize: 16
         }
         Item { Layout.fillWidth: true }
+        TerminalButton {
+            objectName: "interfaceAudioToggle"
+            Layout.preferredHeight: 32
+            checkable: true
+            enabled: root.interfaceAudioAvailable
+            selected: enabled && !checked
+            text: !enabled ? "音效未加载" : selected ? "界面音效  开" : "界面音效  关"
+            onClicked: root.interfaceAudioChanged(!checked)
+        }
         TerminalStatus {
             text: root.controllerLink?.status.forwarding ? "机械臂转发中"
                 : root.controllerLink?.status.previewPort ? "本机联调" : root.controllerLink?.status.inputFresh ? "控制器在线" : "控制器未接入"

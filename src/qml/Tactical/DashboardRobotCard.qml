@@ -105,6 +105,54 @@ Rectangle {
         color: root.invincible ? "#cf9548" : root.blue ? "#477fae" : "#b45851"
     }
 
+    // Mark a confirmed zero crossing once. Missing data or a roster swap is silent.
+    readonly property var reportedHp: robot.hp
+    property var lastHp
+    property var lastRobot
+    property real feedback: 1
+    property color feedbackTint
+    onReportedHpChanged: {
+        if (pulse && visible && robot.id !== undefined && robot.id === lastRobot
+                && typeof lastHp === "number" && typeof reportedHp === "number"
+                && ((lastHp > 0 && reportedHp === 0) || (lastHp === 0 && reportedHp > 0))) {
+            feedbackTint = reportedHp === 0 ? "#ffab79" : "#91f5d2"
+            pulse.restart()
+        }
+        lastHp = reportedHp
+        lastRobot = robot.id
+    }
+    NumberAnimation {
+        id: pulse
+        target: root; property: "feedback"
+        from: 0; to: 1
+        duration: 1440
+        easing.type: Easing.OutQuad
+    }
+    Item {
+        anchors.fill: parent
+        visible: root.feedback < 1
+        opacity: 1 - Math.pow(root.feedback, 3)
+        Rectangle {
+            anchors.fill: parent
+            color: Qt.alpha(root.feedbackTint, .12)
+            border.width: 2
+            border.color: Qt.alpha(root.feedbackTint, .84)
+        }
+        Rectangle {
+            height: parent.height * 1.7
+            anchors.verticalCenter: parent.verticalCenter
+            width: parent.width * .56
+            rotation: 19
+            x: (parent.width + 2 * width) * (root.blue ? 1 - root.feedback : root.feedback) - width * 1.5
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0; color: "transparent" }
+                GradientStop { position: .72; color: Qt.alpha(root.feedbackTint, .28) }
+                GradientStop { position: .76; color: Qt.alpha(root.feedbackTint, .82) }
+                GradientStop { position: 1; color: "transparent" }
+            }
+        }
+    }
     Item {
         id: portrait
         opacity: root.portraitOpacity
@@ -178,6 +226,7 @@ Rectangle {
 
         Text {
             objectName: "heavyCardTitle"
+            Layout.minimumWidth: implicitWidth
             Layout.fillWidth: true
             text: Format.heavyName(root.blue, root.heavyHero)
             textFormat: Text.RichText
@@ -236,18 +285,21 @@ Rectangle {
                 Layout.fillWidth: true
                 text: root.posture !== "" ? "○ " + root.posture
                     + (root.robot.sentry.powered ? "  强化" : root.robot.sentry.weakened ? "  弱化" : "")
-                    + (root.robot.sentry.cooldown > 0 ? "  ≈" + root.robot.sentry.cooldown + "s" : "")
-                    : root.aerial ? "— 单机状态未上报"
+                    + (root.robot.sentry.cooldown > 0 ? " ≈" + root.robot.sentry.cooldown + "s" : "")
+                    : root.aerial ? (root.width < 210 ? "单机待上报" : "— 单机状态未上报")
                     : root.invincible ? "护盾保护"
                     : root.reviving ? "复活读条"
                     : root.robot.hp === 0 ? "◇ 战亡"
-                    : root.showsHeavyForm ? "◇ " + (root.heavyMotion?.transforming ? "变形中" : Format.heavyStatus(root.robot.heavy))
+                    : root.showsHeavyForm ? (root.splitHeavyHeader ? "" : "◇ ")
+                        + (root.heavyMotion?.transforming ? "变形中"
+                           : root.splitHeavyHeader && root.robot.heavy?.allowed && !root.heavyHero
+                           ? "可安装" : Format.heavyStatus(root.robot.heavy))
                     : root.robot.hp !== undefined ? "○ 在场" : "— 待上报"
                 color: root.robot.hp === 0 && !root.reviving ? "#ffb09e"
                     : root.reviving || root.invincible ? root.fillColor
                     : root.heavyHero ? Format.heavyGold()
                     : root.robot.heavy?.allowed === true ? Format.heavyAccent(root.blue) : "#ccdae4"
-                font.pixelSize: root.fontSize - 1
+                font.pixelSize: root.width < 200 ? 11 : root.fontSize - 1
                 elide: Text.ElideRight
             }
         }

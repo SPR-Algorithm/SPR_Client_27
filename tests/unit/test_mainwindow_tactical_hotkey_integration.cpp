@@ -2,11 +2,20 @@
 #include "network/ControllerLink.h"
 #include "ui/MainWindow.h"
 #include "ui/StartupVideo.h"
+#include "ui/LocalAudio.h"
+#include "ui/MatchAudio.h"
 #include "widgets/GameResultWidget.h"
 #include "widgets/HeroVideoWidget.h"
 #include "widgets/VideoBackgroundWidget.h"
 
 #include <QApplication>
+#include <QAudioOutput>
+#include <QSoundEffect>
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+#include <QAudioBuffer>
+#include <QAudioBufferOutput>
+#endif
+#include <QTemporaryDir>
 #include <QDir>
 #include <QFontMetricsF>
 #include <QImage>
@@ -267,6 +276,231 @@ private slots:
                 childStackIndex(clientTarget, timedPopup));
   }
 
+  void testLocalAudioPack() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir dir(temp.path());
+    QVERIFY(RM::LocalAudio::cues(dir).isEmpty());
+    QVERIFY(RM::LocalAudio::intro(dir).isEmpty());
+    // Exercise lookup using packaged fixtures, without playing anything.
+    for (const auto *file : {"intro.wav", "uslide1.wav", "MenuSlideOut.wav", "umenucl1.wav",
+                             "MenuTab.wav", "base.wav", "unused.wav"})
+      QVERIFY(QFile::copy(":/console/select.wav", dir.filePath(file)));
+    const auto bank = RM::LocalAudio::cues(dir);
+    QCOMPARE(RM::LocalAudio::intro(dir).fileName(), QStringLiteral("intro.wav"));
+    QCOMPARE(bank.value("dock").fileName(), QStringLiteral("uslide1.wav"));
+    QCOMPARE(bank.value("rack3"), bank.value("dock"));
+    QCOMPARE(bank.value("shutter").fileName(), QStringLiteral("MenuSlideOut.wav"));
+    QCOMPARE(bank.value("base").fileName(), QStringLiteral("base.wav"));
+    QCOMPARE(bank.value("switch").fileName(), QStringLiteral("MenuTab.wav"));
+    QCOMPARE(bank.value("select").fileName(), QStringLiteral("umenucl1.wav"));
+    QCOMPARE(bank.value("confirm"), bank.value("select"));
+    QVERIFY(!bank.contains("online") && !bank.contains("warn") && !bank.contains("unused"));
+    QVERIFY(!bank.contains("intro"));
+    const auto resolved = RM::LocalAudio::resolvedCues(dir);
+    QCOMPARE(resolved.size(), 16);
+    QCOMPARE(resolved.value("base"), bank.value("base"));
+    QCOMPARE(resolved.value("warn"), QUrl("qrc:/console/warn.wav"));
+    QCOMPARE(RM::LocalAudio::resolvedCues(dir, true).value("base"), QUrl("qrc:/console/base.wav"));
+  }
+
+  void testMatchMusicAndVoices() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const auto previousDir = qgetenv("RM_LOCAL_AUDIO_DIR");
+    const auto previousTrack = qgetenv("RM_BGM_FILE");
+    const auto reset = qScopeGuard([&] {
+      if (previousDir.isNull()) qunsetenv("RM_LOCAL_AUDIO_DIR");
+      else qputenv("RM_LOCAL_AUDIO_DIR", previousDir);
+      if (previousTrack.isNull()) qunsetenv("RM_BGM_FILE");
+      else qputenv("RM_BGM_FILE", previousTrack);
+    });
+    const QDir dir(temp.path());
+    for (const auto *side : {"red", "blue"}) {
+      QVERIFY(dir.mkdir(side));
+      for (const auto *line : {"lost", "seat-6", "base-attack", "victory", "defeat", "end",
+                               "standby", "seat-7", "buff-armor", "assembly", "upgrade"}) {
+        QVERIFY(QFile::copy(":/console/confirm.wav", dir.filePath(QString(side) + "/" + line + ".wav")));
+      }
+    }
+    for (const auto *file : {"bgm.wav", "prepare.wav", "battle.wav", "cheer.wav"})
+      QVERIFY(QFile::copy(":/console/confirm.wav", dir.filePath(file)));
+    qunsetenv("RM_BGM_FILE");
+    qputenv("RM_LOCAL_AUDIO_DIR", temp.path().toLocal8Bit());
+
+    GameData data;
+    data.setMatchProfile(RM::MatchProfile::Rmuc2027);
+    data.setCurrentRobotId(103);
+    RM::MatchAudio player(data, nullptr);
+    auto *music = player.findChild<QMediaPlayer *>("matchMusic");
+    auto *voice = player.findChild<QMediaPlayer *>("matchVoice");
+    QVERIFY(music && voice);
+    music->audioOutput()->setMuted(true);
+    voice->audioOutput()->setMuted(true);
+    QSignalSpy musicChanges(music, &QMediaPlayer::sourceChanged);
+    QSignalSpy voiceChanges(voice, &QMediaPlayer::sourceChanged);
+    player.start();
+    player.start();
+    QCOMPARE(music->source().fileName(), QString("bgm.wav"));
+    QCOMPARE(music->loops(), QMediaPlayer::Infinite);
+    player.previewSeat("R6");
+    QVERIFY(voice->source().path().endsWith("/red/seat-6.wav"));
+    player.previewSeat("B6");
+    QVERIFY(voice->source().path().endsWith("/blue/seat-6.wav"));
+    QCOMPARE(data.currentRobotId(), 103);
+    player.previewSeat("B6");
+    QCOMPARE(voiceChanges.count(), 2);
+    QCOMPARE(musicChanges.count(), 1);
+
+    robomaster::GameStatus s;
+    const auto stage = [&](GameStage value) {
+      s.set_current_round(1);
+      s.set_current_stage(static_cast<int>(value));
+      data.updateGameStatus(s);
+    };
+    stage(GameStage::PREPARATION);
+    QCOMPARE(music->source().fileName(), QString("prepare.wav"));
+    stage(GameStage::SELF_CHECK);
+    stage(GameStage::COUNTDOWN);
+    QCOMPARE(musicChanges.count(), 2);
+    stage(GameStage::BATTLE);
+    QCOMPARE(music->source().fileName(), QString("battle.wav"));
+    stage(GameStage::BATTLE);
+    QCOMPARE(musicChanges.count(), 3);
+    robomaster::GlobalUnitStatus units;
+    for (int hp : {500, 250, 250, 400, 500, 250, 250, 400})
+      units.add_robot_health(hp);
+    units.set_base_health(8000);
+    data.updateGlobalUnitStatus(units);
+    voiceChanges.clear();
+    units.set_enemy_base_health(4000);
+    units.set_robot_health(5, 0);
+    data.updateGlobalUnitStatus(units);
+    QCOMPARE(voiceChanges.count(), 0);
+    units.set_robot_health(1, 0);
+    data.updateGlobalUnitStatus(units);
+    QVERIFY(voice->source().path().endsWith("/blue/lost.wav"));
+    data.recordKill(3, 103);
+    data.updateGlobalUnitStatus(units);
+    QCOMPARE(voiceChanges.count(), 1);
+    units.set_base_health(7995);
+    data.updateGlobalUnitStatus(units);
+    QVERIFY(voice->source().path().endsWith("/blue/base-attack.wav"));
+    robomaster::RoboMasterMessage event;
+    event.mutable_event()->set_event_id(11);
+    data.processProtocolData(event);
+    QCOMPARE(voiceChanges.count(), 2);
+    player.previewSeat("R6");
+    QCOMPARE(voiceChanges.count(), 2);
+
+    stage(GameStage::SETTLEMENT);
+    QCOMPARE(voiceChanges.count(), 2);
+    s.set_game_result(2);
+    data.updateGameStatus(s);
+    QVERIFY(voice->source().path().endsWith("/blue/victory.wav"));
+    data.updateGameStatus(s);
+    QCOMPARE(voiceChanges.count(), 3);
+    if (!qEnvironmentVariableIsEmpty("RM_VERIFY_BOOT_AUDIO")) {
+      QTRY_COMPARE_WITH_TIMEOUT(voice->source().fileName(), QString("cheer.wav"), 4000);
+    }
+    data.setCurrentRobotId(3);
+    s.clear_game_result();
+    stage(GameStage::BATTLE);
+    data.recordKill(103, 3);
+    QVERIFY(voice->source().path().endsWith("/red/lost.wav"));
+    s.set_game_result(2);
+    stage(GameStage::SETTLEMENT);
+    QVERIFY(voice->source().path().endsWith("/red/defeat.wav"));
+    s.clear_game_result();
+    stage(GameStage::BATTLE);
+    s.set_game_result(0);
+    stage(GameStage::SETTLEMENT);
+    QVERIFY(voice->source().path().endsWith("/red/end.wav"));
+  }
+
+  void testPreMatchTrackOverrides() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const auto oldDir = qgetenv("RM_LOCAL_AUDIO_DIR");
+    const auto restore = qScopeGuard([&] {
+      if (oldDir.isNull()) qunsetenv("RM_LOCAL_AUDIO_DIR");
+      else qputenv("RM_LOCAL_AUDIO_DIR", oldDir);
+    });
+    qputenv("RM_LOCAL_AUDIO_DIR", temp.path().toLocal8Bit());
+    const QDir dir(temp.path());
+    for (const auto *name : {"prepare.wav", "selfcheck.wav", "countdown.wav", "battle.wav",
+                             "final-minute.wav", "win.wav", "loss.wav", "draw.wav"})
+      QVERIFY(QFile::copy(":/console/confirm.wav", dir.filePath(name)));
+    GameData game;
+    game.setMatchProfile(RM::MatchProfile::Rmuc2027);
+    RM::MatchAudio player(game, nullptr);
+    auto *music = player.findChild<QMediaPlayer *>("matchMusic");
+    QVERIFY(music);
+    music->audioOutput()->setMuted(true);
+    player.start();
+    robomaster::GameStatus packet;
+    packet.set_current_round(1);
+    auto check = [&](GameStage stage, const QString &name) {
+      packet.set_current_stage(static_cast<int>(stage));
+      game.updateGameStatus(packet);
+      QCOMPARE(music->source().fileName(), name);
+    };
+    check(GameStage::PREPARATION, "prepare.wav");
+    check(GameStage::SELF_CHECK, "selfcheck.wav");
+    packet.set_stage_countdown_sec(5);
+    check(GameStage::COUNTDOWN, "countdown.wav");
+    packet.clear_stage_countdown_sec();
+    check(GameStage::BATTLE, "battle.wav");
+    QSignalSpy switches(music, &QMediaPlayer::sourceChanged);
+    packet.clear_current_stage();
+    bool reachedMinute = false;
+    for (int left : {420, 61, 60, 60, 61, 59, 0}) {
+      reachedMinute |= left == 60;
+      packet.set_stage_countdown_sec(left);
+      game.updateGameStatus(packet);
+      QCOMPARE(music->source().fileName(), !reachedMinute
+                   ? QString("battle.wav") : QString("final-minute.wav"));
+    }
+    QCOMPARE(switches.count(), 1);
+    packet.set_stage_countdown_sec(150);
+    game.updateGameStatus(packet);
+    QCOMPARE(music->source().fileName(), QString("battle.wav"));
+    packet.set_is_paused(true);
+    packet.set_stage_countdown_sec(58);
+    game.updateGameStatus(packet);
+    QCOMPARE(music->source().fileName(), QString("battle.wav"));
+    packet.set_is_paused(false);
+    game.updateGameStatus(packet);
+    QCOMPARE(music->source().fileName(), QString("final-minute.wav"));
+    game.setCurrentRobotId(103);
+    packet.set_game_result(2);
+    check(GameStage::SETTLEMENT, "win.wav");
+    packet.set_game_result(1);
+    check(GameStage::SETTLEMENT, "loss.wav");
+    packet.set_game_result(0);
+    check(GameStage::SETTLEMENT, "draw.wav");
+  }
+
+  void testConsoleSoundAssets() {
+    const QStringList cues{"dock", "shutter", "rail", "rack1", "rack3", "rack5", "base",
+                           "outpost", "online", "open", "close", "switch", "select",
+                           "confirm", "warn", "upgrade"};
+    QCOMPARE(QDir(":/console").entryList({"*.wav"}, QDir::Files).size(), cues.size());
+    for (const QString &cue : cues) {
+      QFile wav(":/console/" + cue + ".wav");
+      QVERIFY(wav.open(QIODevice::ReadOnly));
+      const auto header = wav.read(44);
+      QCOMPARE(header.left(4), QByteArray("RIFF"));
+      QCOMPARE(header.mid(8, 4), QByteArray("WAVE"));
+      QCOMPARE(header.mid(20, 8), QByteArray::fromHex("0100020080bb0000")); // PCM, stereo, 48 kHz
+      QCOMPARE(header.mid(34, 2), QByteArray::fromHex("1000"));
+      QCOMPARE(header.mid(36, 4), QByteArray("data"));
+      QVERIFY(wav.size() > 44 && wav.size() <= 230444);
+      QVERIFY((wav.size() - 44) % 4 == 0);
+      QVERIFY(wav.readAll().count(char(0)) < wav.size() - 44);
+    }
+  }
+
   void test2027DashboardOnTheMainWindow() {
     qunsetenv("RM_START_VIEW");
     qputenv("RM_MATCH_PROFILE", "rmuc2027");
@@ -286,6 +520,35 @@ private slots:
     QTRY_COMPARE(game->currentRobotId(), 3);
     QTRY_VERIFY(page->property("commandDashboardActive").toBool());
     QTRY_VERIFY(page->findChild<QQuickItem *>("commandDashboardMap"));
+
+    // Step the animation clock independently of the rendering speed.
+    QSignalSpy cues(page, SIGNAL(interfaceCue(QString)));
+    QVERIFY(cues.isValid());
+    auto checkEntrance = [&](const QStringList &expected) {
+      cues.clear();
+      page->setProperty("nextBeat", 0);
+      for (int ms : {405, 420, 810, 1147, 1330, 1610, 1890, 1930})
+        QVERIFY(QMetaObject::invokeMethod(page, "advanceEntranceAudio", Q_ARG(int, ms)));
+      QStringList actual;
+      for (const auto &cue : cues)
+        actual << cue.first().toString();
+      QCOMPARE(actual, expected);
+    };
+    checkEntrance({"shutter", "rail", "rack5", "base", "outpost", "online"});
+    cues.clear();
+    page->setProperty("nextBeat", 0);
+    QVERIFY(QMetaObject::invokeMethod(page, "advanceEntranceAudio", Q_ARG(int, 1610)));
+    QCOMPARE(cues.size(), 1);
+    QCOMPARE(cues.last().first().toString(), QStringLiteral("outpost"));
+    cues.clear();
+    for (int i = 0; i < 2; ++i)
+      QVERIFY(QMetaObject::invokeMethod(page, "selectRobot", Q_ARG(QVariant, QVariant(3)),
+                                       Q_ARG(QVariant, QVariant(false))));
+    for (int i = 0; i < 2; ++i)
+      QVERIFY(QMetaObject::invokeMethod(page, "clearSelection"));
+    QCOMPARE(cues.size(), 2);
+    QCOMPARE(cues.first().first().toString(), QStringLiteral("select"));
+    QCOMPARE(cues.last().first().toString(), QStringLiteral("close"));
 
     const QString screenshotDir = qEnvironmentVariable("RM_DASHBOARD_SCREENSHOTS");
     if (!screenshotDir.isEmpty())
@@ -326,7 +589,9 @@ private slots:
       data.set_total_cp_enemy(bluePoints);
       data.set_total_damage_ally(2840);
       data.set_total_damage_enemy(2840);
-      for (const int hp : {290, infantryHp, 126, 310, 261, 215, 105, 360})
+      const int opposingHp = game->matchProfile() == RM::MatchProfile::Rmul1v1
+          ? 200 - 11 * ((109 - game->getGameTime()) / 10) : 215;
+      for (const int hp : {290, infantryHp, 126, 310, 261, opposingHp, 105, 360})
         data.add_robot_health(hp);
       for (const int ammo : {18, 134, 152, 260})
         data.add_robot_bullets(ammo);
@@ -496,6 +761,50 @@ private slots:
     QTRY_VERIFY(timeline->property("capacity").toInt() > 4);
     capture("04-blue-leading.png");
 
+    // Export after checking time-limited events. PNG encoding can take longer
+    // than their lifetime, so refresh live inputs on each simulated frame.
+    const QString frames = qEnvironmentVariable("RM_ENTRANCE_FRAME_DIR");
+    if (!frames.isEmpty()) {
+      QVERIFY(QDir().mkpath(frames));
+      for (int i = 0; i < 156; ++i) {
+        stage(4, 98);
+        units(126, 126, 215);
+        game->updateRadarInfo(radar);
+        seekEntrance(qMin(int(entranceDuration), qRound(i * 1000.0 / 60)));
+        QCoreApplication::processEvents();
+        const auto file = QString("entrance-%1.png").arg(i, 3, 10, QChar('0'));
+        QVERIFY(screen->grabFramebuffer().save(QDir(frames).filePath(file)));
+      }
+      units(126, 148, 174);
+    }
+
+    auto clickItem = [&](const QString &key) {
+      auto *item = findVisualItem(page, key);
+      QVERIFY(item && item->isVisible());
+      QTest::mouseClick(screen, Qt::LeftButton, Qt::NoModifier,
+                        item->mapToScene(item->boundingRect().center()).toPoint());
+    };
+    QVERIFY(!window.activateDashboardAction("invalid"));
+    clickItem("dashboardAction_summary");
+    QTRY_VERIFY(page->property("commandSummaryMode").toBool());
+    clickItem("dashboardAction_close");
+    QTRY_VERIFY(!page->property("commandSummaryMode").toBool());
+    clickItem("dashboardAction_layout");
+    QTRY_VERIFY(page->property("videoPrimary").toBool());
+    clickItem("dashboardAction_layout");
+    QTRY_VERIFY(!page->property("videoPrimary").toBool());
+    robomaster::GameStatus pause;
+    pause.set_is_paused(true);
+    game->updateGameStatus(pause);
+    auto *phaseLabel = findVisualItem(page, "dashboardPhase");
+    QVERIFY(phaseLabel);
+    QTRY_VERIFY(phaseLabel->property("text").toString().contains(QStringLiteral("比赛暂停")));
+    capture("28-pause.png");
+    pause.set_is_paused(false);
+    game->updateGameStatus(pause);
+    stage(4, 98);
+    units(126, 148, 174);
+
     sendKey(QEvent::KeyPress, Qt::Key_Tab);
     QTRY_VERIFY(page->property("commandSummaryMode").toBool());
     QTRY_VERIFY(visibleRosterHeight() > 350);
@@ -640,6 +949,10 @@ private slots:
       QTRY_VERIFY(currentMap() && currentMap()->width() > size.width() * 0.56);
       QTRY_VERIFY(currentMap()->height() >= size.height() * 0.47);
       if (size.width() == 1280) {
+        // Opening the large map destroys the earlier dashboard loader.
+        const auto *compactTimeline = findVisualItem(page, "commandBattlefieldTimeline");
+        QVERIFY(compactTimeline);
+        QTRY_VERIFY(compactTimeline->property("capacity").toInt() >= 4);
         capture("12-720p.png");
         sendKey(QEvent::KeyPress, Qt::Key_Tab);
         QTRY_VERIFY(visibleRosterHeight() >= 300);
@@ -657,7 +970,23 @@ private slots:
     QTRY_VERIFY(currentMap()->property("viewMirrored").toBool());
     QCOMPARE(game->dashboardData().value("redOutpostHp").toInt(), 500);
     QCOMPARE(game->dashboardData().value("blueBaseHp").toInt(), 7260);
+    robomaster::GlobalLogisticsStatus blueSupplies;
+    blueSupplies.set_remaining_economy(380);
+    blueSupplies.set_tech_level(2);
+    game->updateGlobalLogisticsStatus(blueSupplies);
+    robomaster::GlobalUnitStatus control;
+    control.set_outpost_status(2);
+    control.set_outpost_health(0);
+    game->updateGlobalUnitStatus(control);
+    auto *wing = findVisualItem(page, "redDashboardHealth");
+    QVERIFY(wing);
+    QTRY_VERIFY(wing->property("outpostState").toString().contains(QStringLiteral("蓝方临时控制")));
     capture("11-blue-view.png");
+    if (!screenshotDir.isEmpty()) {
+      QTRY_VERIFY_WITH_TIMEOUT(!game->dashboardData().value("statusFresh").toBool(), 4000);
+      QTRY_VERIFY(label().contains(QStringLiteral("上次数据")));
+      capture("29-link-stale.png");
+    }
     if (!screenshotDir.isEmpty()) {
       seekEntrance(675);
       capture("startup-07-blue-view.png", false, 60);
@@ -671,14 +1000,35 @@ private slots:
       robomaster::RobotStaticStatus data;
       data.set_robot_id(3);
       data.set_connection_state(1);
-      data.set_max_health(250);
+      data.set_max_health(profile == RM::MatchProfile::Rmul1v1 ? 200 : 250);
       game->updateRobotStaticStatus(data);
       data.set_robot_id(103);
       game->updateRobotStaticStatus(data);
-      units(162, 148, 174);
+      const bool duel = profile == RM::MatchProfile::Rmul1v1;
+      for (int i = 0; i <= 45; ++i) {
+        stage(4, 109 - i);
+        units(248 - 2 * i - (i / 15) * 10, 545 - i, 200 - 12 * (i / 9) + 6 * (i / 11));
+      }
+      auto *plot = findVisualItem(page, "redLeagueHistory");
+      QVERIFY(plot);
+      QTRY_VERIFY(plot->isVisible() && plot->height() >= 104);
+      auto *changes = findVisualItem(page, "redLeagueChanges");
+      QVERIFY(changes);
+      QTRY_VERIFY(changes->property("changeCount").toInt() > 0);
+      if (!duel) {
+        const auto *hint = findVisualItem(page, "redLeagueHint");
+        QVERIFY(hint);
+        units(128, 500, 164);
+        QTRY_VERIFY(hint->property("text").toString().contains("33%"));
+        units(100, 500, 174);
+        QTRY_VERIFY(hint->property("text").toString().contains("50%"));
+      } else {
+        units(162, 148, 174);
+      }
       QTRY_VERIFY(page->property("commandDashboardActive").toBool());
       const int cards = profile == RM::MatchProfile::Rmul3v3 ? 3 : 1;
       QCOMPARE(game->dashboardData().value("redRobots").toList().size(), cards);
+      checkEntrance({"shutter", "rail", duel ? "rack1" : "rack3", "online"});
       const auto messages = game->getSystemMessages();
       QVERIFY(std::none_of(messages.cbegin(), messages.cend(), [](const QVariant &message) {
         return message.toMap().value("text").toString().contains(QStringLiteral("空中支援"));
@@ -747,11 +1097,23 @@ private slots:
     units(148, 180, 100);
     game->processRobotRespawnStatusMap({{"is_pending_respawn", true}, {"total_respawn_progress", 10},
                                       {"current_respawn_progress", 4}});
-    stage(5, 0, 2);
+    stage(5, 0);
+    auto *result = window.findChild<GameResultWidget *>();
+    QVERIFY(result && !result->isVisible());
+    QCOMPARE(game->determineWinner(), quint8(255));
+    QTRY_VERIFY(label().contains(QStringLiteral("等待裁判结算")));
+    robomaster::GameStatus verdict;
+    verdict.set_game_result(2);
+    game->updateGameStatus(verdict);
+    QTRY_VERIFY(result->isVisible());
+    QCOMPARE(result->displayedResult(), GameResultWidget::BlueWin);
+    verdict.Clear();
+    verdict.set_end_reason(2);
+    game->updateGameStatus(verdict);
+    QTRY_VERIFY(label().contains(QStringLiteral("控制度")));
     QVERIFY(game->robotRespawnStatus().isEmpty());
     QTRY_VERIFY(label().contains(QStringLiteral("蓝方获胜")));
-    auto *result = window.findChild<GameResultWidget *>();
-    QTRY_VERIFY(result && result->isVisible());
+    QTRY_VERIFY(result->isVisible());
     if (!screenshotDir.isEmpty())
       QTest::qWait(2400);
     capture("10-settlement.png", true);
@@ -777,6 +1139,12 @@ private slots:
     auto *player = root->findChild<QQuickItem *>("playerSettingsButton");
     auto *setup = root->findChild<QQuickItem *>("controllerSetup");
     QVERIFY(button && player && button->isVisible());
+    QSignalSpy selections(root, SIGNAL(interfaceCue(QString)));
+    QVERIFY(selections.isValid());
+    auto *speaker = root->findChild<QQuickItem *>("interfaceAudioToggle");
+    QVERIFY(speaker);
+    QVERIFY(!speaker->isEnabled()); // test runs with RM_DISABLE_AUDIO=1
+    QCOMPARE(selections.count(), 0);
     QVERIFY(setup && !setup->isVisible());
     const QString output = qEnvironmentVariable("RM_CONTROLLER_SCREENSHOT");
     if (!output.isEmpty()) {
@@ -786,7 +1154,11 @@ private slots:
     QVERIFY(QMetaObject::invokeMethod(root, "selectRobotByShortcut",
                                      Q_ARG(QVariant, QVariant(QStringLiteral("R3 - Standard")))));
     QVERIFY(root->property("robotShortcutPending").toBool());
+    QCOMPARE(selections.count(), 1);
+    QCOMPARE(selections.takeFirst().first().toString(), QStringLiteral("select"));
     QVERIFY(QMetaObject::invokeMethod(button, "clicked"));
+    QCOMPARE(selections.count(), 1);
+    QCOMPARE(selections.takeFirst().first().toString(), QStringLiteral("switch"));
     QVERIFY(!root->property("robotShortcutPending").toBool());
     QVERIFY(setup->isVisible());
     auto *monitor = setup->findChild<QQuickItem *>("jointMonitor");
@@ -1065,6 +1437,11 @@ private slots:
       QCOMPARE(formStatus->property("text").toString(), QStringLiteral("变形中"));
       QCOMPARE(engineer->opacity(), 1.0);
       QVERIFY(!effect->property("hero").toBool());
+      // Switching pages must not rewind an animation when the scene clock
+      // is one frame ahead of wall time.
+      effect->setProperty("phase", 0.30);
+      QVERIFY(QMetaObject::invokeMethod(effect, "synchronize"));
+      QVERIFY(effect->property("phase").toDouble() >= 0.30);
       QTRY_VERIFY(hero->opacity() > 0);
       QVERIFY(hero->opacity() < 1.0 && engineer->opacity() > 0);
       capture(name + "-heavy-wave");
@@ -1123,6 +1500,10 @@ private slots:
         qputenv("RM_BOOT_VIDEO", original);
     });
     RM::MainWindow window;
+    auto *page = window.findChild<QQuickWidget *>("tacticalPageWidget");
+    QVERIFY(page && page->rootObject());
+    QSignalSpy beats(page->rootObject(), SIGNAL(interfaceCue(QString)));
+    QVERIFY(beats.isValid());
     RM::StartupVideo startup(window);
     startup.play();
     QVERIFY(window.isVisible() && window.isFullScreen());
@@ -1131,6 +1512,137 @@ private slots:
     auto *screen = window.findChild<QQuickWidget *>("tacticalPageWidget");
     QVERIFY(screen && screen->rootObject() && screen->isVisible());
     QTRY_COMPARE(screen->rootObject()->property("startupEntranceProgress").toReal(), 1.0);
+    // Real-time playback deliberately skips missed beats on slow runners.
+    QVERIFY(beats.size() >= 2);
+    QCOMPARE(beats.first().first().toString(), QStringLiteral("dock"));
+    QCOMPARE(beats.last().first().toString(), QStringLiteral("online"));
+  }
+
+  void testEmbeddedStartupSoundAndDashboardPlayback() {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+    if (qEnvironmentVariableIsEmpty("RM_VERIFY_BOOT_AUDIO") || qEnvironmentVariableIsEmpty("RM_BOOT_VIDEO"))
+      QSKIP("Set RM_VERIFY_BOOT_AUDIO=1 and RM_BOOT_VIDEO to test an audible local clip.");
+    QTemporaryDir empty;
+    QVERIFY(empty.isValid());
+    const auto oldDir = qgetenv("RM_LOCAL_AUDIO_DIR");
+    const auto restore = qScopeGuard([&] {
+      qputenv("RM_DISABLE_AUDIO", "1");
+      qputenv("RM_MATCH_PROFILE", "legacy2026");
+      if (oldDir.isNull())
+        qunsetenv("RM_LOCAL_AUDIO_DIR");
+      else
+        qputenv("RM_LOCAL_AUDIO_DIR", oldDir);
+    });
+    qputenv("RM_LOCAL_AUDIO_DIR", empty.path().toLocal8Bit());
+    qputenv("RM_MATCH_PROFILE", "rmuc2027");
+    qputenv("RM_DISABLE_AUDIO", "0");
+    QStringList played;
+    RM::MainWindow window;
+    for (auto *output : window.findChildren<QAudioOutput *>())
+      output->setMuted(true);
+    QList<QSoundEffect *> effects;
+    for (auto *effect : window.findChildren<QSoundEffect *>()) {
+      effect->setMuted(true);
+      if (!effect->source().path().startsWith("/console/"))
+        continue; // Exclude the independent match announcement and result players.
+      effects.append(effect);
+      connect(effect, &QSoundEffect::playingChanged, &window, [&, effect] {
+        if (effect->isPlaying())
+          played << effect->source().fileName().chopped(4);
+      });
+    }
+    QCOMPARE(effects.size(), 16);
+    QTRY_VERIFY_WITH_TIMEOUT(std::all_of(effects.begin(), effects.end(), [](QSoundEffect *fx) {
+      return fx->status() == QSoundEffect::Ready && fx->volume() > 0;
+    }), 5000);
+
+    // Inspect decoded PCM before the muted output, without changing system volume.
+    RM::StartupVideo startup(window);
+    QVERIFY(QMetaObject::invokeMethod(&window, "onSystemVolumeChanged", Q_ARG(int, 0)));
+    startup.play();
+    auto *video = startup.findChild<QMediaPlayer *>(QString(), Qt::FindDirectChildrenOnly);
+    QVERIFY(video && video->audioOutput());
+    video->audioOutput()->setMuted(true);
+    QVERIFY(QMetaObject::invokeMethod(&window, "onSystemVolumeChanged", Q_ARG(int, 50)));
+    auto *tap = new QAudioBufferOutput(video);
+    qint64 audibleUs = 0;
+    connect(tap, &QAudioBufferOutput::audioBufferReceived, &startup, [&](const QAudioBuffer &pcm) {
+      if (!pcm.isValid())
+        return;
+      const auto *bytes = pcm.constData<unsigned char>();
+      if (std::any_of(bytes, bytes + pcm.byteCount(), [](unsigned char b) { return b != 0; }))
+        audibleUs += pcm.duration();
+    });
+    video->setAudioBufferOutput(tap);
+    QTRY_VERIFY_WITH_TIMEOUT(video->hasAudio() && audibleUs > 250000, 6000);
+    QVERIFY(!startup.findChild<QMediaPlayer *>("introAudio"));
+    QVERIFY(played.isEmpty());
+    video->setPosition(video->duration() - 650);
+    QTRY_VERIFY_WITH_TIMEOUT(!startup.isVisible(), 5000);
+    QTRY_VERIFY(played.contains("online"));
+    qInfo() << "Non-silent PCM microseconds:" << audibleUs << "played cues:" << played;
+    QVERIFY(played.contains("dock") && played.contains("shutter"));
+    window.toggleSettingsPanel();
+    QTRY_VERIFY(played.contains("open"));
+    QTest::qWait(180);
+    window.toggleSettingsPanel();
+    QTRY_VERIFY(played.contains("close"));
+#else
+    QSKIP("Qt 6.8+ needed for decoded audio tap.");
+#endif
+  }
+
+  void testLocalIntroFollowsVideo() {
+    if (qEnvironmentVariableIsEmpty("RM_BOOT_VIDEO"))
+      QSKIP("Set RM_BOOT_VIDEO to a local video for the playback smoke test.");
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    // Silent six-second WAV for the playback clock. Never output to the speakers.
+    const auto path = temp.filePath("intro.wav");
+    QFile wav(path);
+    QVERIFY(wav.open(QIODevice::WriteOnly));
+    QDataStream pcm(&wav);
+    pcm.setByteOrder(QDataStream::LittleEndian);
+    constexpr quint32 bytes = 48000 * 2 * 6;
+    pcm.writeRawData("RIFF", 4);
+    pcm << quint32(36 + bytes);
+    pcm.writeRawData("WAVEfmt ", 8);
+    pcm << quint32(16) << quint16(1) << quint16(1) << quint32(48000) << quint32(96000)
+        << quint16(2) << quint16(16);
+    pcm.writeRawData("data", 4);
+    pcm << bytes;
+    QCOMPARE(wav.write(QByteArray(bytes, 0)), qint64(bytes));
+    wav.close();
+    const auto oldDir = qgetenv("RM_LOCAL_AUDIO_DIR");
+    const auto restore = qScopeGuard([&] {
+      qputenv("RM_DISABLE_AUDIO", "1");
+      if (oldDir.isNull())
+        qunsetenv("RM_LOCAL_AUDIO_DIR");
+      else
+        qputenv("RM_LOCAL_AUDIO_DIR", oldDir);
+    });
+    qputenv("RM_LOCAL_AUDIO_DIR", temp.path().toLocal8Bit());
+    RM::MainWindow window;
+    QVERIFY(QMetaObject::invokeMethod(&window, "onSystemVolumeChanged", Q_ARG(int, 0)));
+    RM::StartupVideo startup(window);
+    qputenv("RM_DISABLE_AUDIO", "0");
+    startup.play();
+    qputenv("RM_DISABLE_AUDIO", "1");
+    auto *video = startup.findChild<QMediaPlayer *>(QString(), Qt::FindDirectChildrenOnly);
+    QPointer<QMediaPlayer> track = startup.findChild<QMediaPlayer *>("introAudio");
+    QVERIFY(video && !video->audioOutput());
+    QVERIFY(track && track->audioOutput());
+    QCOMPARE(track->audioOutput()->volume(), 0.f);
+    QCOMPARE(track->source().fileName(), QStringLiteral("intro.wav"));
+    QTRY_VERIFY_WITH_TIMEOUT(track && track->isPlaying() && track->position() > 0, 5000);
+    video->pause();
+    QTRY_VERIFY(track && !track->isPlaying());
+    video->setPosition(2500);
+    video->play();
+    QTRY_VERIFY(track && track->isPlaying() && qAbs(track->position() - video->position()) < 250);
+    QTest::keyClick(&startup, Qt::Key_Space);
+    QVERIFY(!track || !track->isPlaying());
+    QTRY_VERIFY(!startup.isVisible() && !track);
   }
 
   void testStartupHandoffKeepsOneVisibleWindow() {

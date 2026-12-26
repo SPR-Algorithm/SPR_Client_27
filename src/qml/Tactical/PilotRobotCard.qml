@@ -39,6 +39,15 @@ Rectangle {
     border.color: Qt.tint("#526979", Qt.alpha(accent, 0.43))
     clip: true
 
+    SignalRail {
+        id: statusPulse
+        accent: root.accent
+        reverse: root.blue
+        anchors.leftMargin: 4
+        anchors.rightMargin: 4
+    }
+    onStateTextChanged: if (statusPulse) statusPulse.sweep()
+
     Canvas {
         id: face
         anchors.fill: parent
@@ -310,7 +319,10 @@ Rectangle {
     Loader {
         id: heavyEffect
         anchors.fill: parent
-        active: root.heavyPilot && root.heavy
+        // Keep the installation phase across Ctrl+T. Recreating the loader
+        // on every view switch can replay the last frames of a finished wave.
+        active: root.heavy
+        visible: root.heavyPilot
         z: 10
         sourceComponent: DashboardHeavyEffects {
             objectName: "pilotHeavyEffects"

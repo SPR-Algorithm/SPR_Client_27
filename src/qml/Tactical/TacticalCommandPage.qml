@@ -7,6 +7,7 @@ Rectangle {
     id: root
 
     signal loginButtonClicked()
+    signal interfaceCue(string name)
 
     anchors.fill: parent
     color: "#02070d"
@@ -127,6 +128,9 @@ Rectangle {
     }
 
     function selectRobot(robotId, isEnemy) {
+        const current = isEnemy ? root.selectedEnemyId : root.selectedRobotId
+        if (current !== String(robotId))
+            root.interfaceCue("select")
         if (isEnemy) {
             root.selectedEnemyId = robotId
             root.selectedRobotId = ""
@@ -137,6 +141,8 @@ Rectangle {
     }
 
     function clearSelection() {
+        if (root.selectedRobotId || root.selectedEnemyId)
+            root.interfaceCue("close")
         root.selectedRobotId = ""
         root.selectedEnemyId = ""
     }
@@ -147,11 +153,39 @@ Rectangle {
     property real startupEntranceProgress: 1
     readonly property int startupEntranceDuration: 1930
 
+    // Follow the rendered assembly clock. Never queue elapsed cues after a slow frame.
+    readonly property var entranceBeats: [
+        [405, "shutter"], [810, "rail"],
+        [1147, gameDataContext?.hasBases ? "rack5" : gameDataContext?.hasControlPoints ? "rack3" : "rack1"],
+        [1330, gameDataContext?.hasBases ? "base" : ""],
+        [1610, gameDataContext?.hasBases ? "outpost" : ""],
+        [1890, "online"]
+    ]
+    property int nextBeat: 0
     function playStartupEntrance() {
         if (!root.commandDashboardActive)
             return
+        startupEntrance.stop()
+        root.nextBeat = 0
         root.startupEntranceProgress = 0
-        startupEntrance.restart()
+        root.interfaceCue("dock")
+        startupEntrance.start()
+    }
+
+    onStartupEntranceProgressChanged: {
+        if (startupEntrance.running)
+            root.advanceEntranceAudio(Math.round(root.startupEntranceProgress * root.startupEntranceDuration))
+    }
+
+    function advanceEntranceAudio(elapsed: int) {
+        while (root.nextBeat < root.entranceBeats.length && elapsed >= root.entranceBeats[root.nextBeat][0]) {
+            const beat = root.entranceBeats[root.nextBeat++]
+            // On the first video-to-map handoff, a slow first frame can
+            // cross 405 ms. Keep the door audible while it is still opening.
+            const windowMs = beat[1] === "shutter" ? 250 : 110
+            if (beat[1] && elapsed - beat[0] < windowMs && root.commandDashboardActive && !root.commandSummaryMode)
+                root.interfaceCue(beat[1])
+        }
     }
 
     function startupPhase(begin: real, end: real): real {

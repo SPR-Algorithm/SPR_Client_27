@@ -17,6 +17,18 @@ Rectangle {
     border.color: Qt.tint("#425666", Qt.alpha(team, 0.52))
     clip: true
 
+    // The table stays readable on the first frame, even after a brief Tab press.
+    property real scan: 1
+    onVisibleChanged: if (visible) scanIn.restart()
+    Component.onCompleted: if (visible) scanIn.restart()
+    NumberAnimation {
+        id: scanIn
+        target: root
+        property: "scan"
+        from: 0; to: 1
+        duration: 1540
+    }
+
     DashboardTitleBar {
         id: title
         x: 1; y: 1
@@ -25,6 +37,7 @@ Rectangle {
         titleSize: root.compact ? 14 : 17
         title: (root.blue ? "蓝方" : "红方") + "机器人"
         icon: "squad"
+        reverseRail: root.blue
         tint: root.team
         topColor: Qt.tint("#20313c", Qt.alpha(root.team, 0.12))
         bottomColor: "#1a2832"
@@ -78,6 +91,20 @@ Rectangle {
                     height: parent.height
                     visible: line.robot.selected
                     color: root.team
+                }
+                Rectangle {
+                    readonly property real progress: Math.min(1, Math.max(0,
+                        (root.scan - .065 * Math.min(line.index, 6)) / .59))
+                    visible: progress > 0 && progress < 1
+                    height: parent.height
+                    width: parent.width * .53
+                    x: (parent.width + width) * (root.blue ? 1 - progress : progress) - width
+                    gradient: Gradient {
+                        orientation: Gradient.Horizontal
+                        GradientStop { position: 0; color: Qt.alpha(root.team, 0) }
+                        GradientStop { position: root.blue ? .19 : .81; color: Qt.alpha(root.team, .16) }
+                        GradientStop { position: 1; color: Qt.alpha(root.team, 0) }
+                    }
                 }
                 Row {
                     id: cells

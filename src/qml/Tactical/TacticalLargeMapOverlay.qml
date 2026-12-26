@@ -64,8 +64,11 @@ Item {
         width: largeMapHintText.implicitWidth + 32
         height: largeMapHintText.implicitHeight + 16
         radius: 4
-        color: "#1d2b33"
-        border.color: "#52656c"
+        objectName: "closeTacticalMap"
+        color: returnHover.hovered ? "#29455b" : "#1d2b33"
+        border.color: returnHover.hovered ? "#87c9fe" : "#52656c"
+        HoverHandler { id: returnHover; cursorShape: Qt.PointingHandCursor }
+        TapHandler { onTapped: tacticalLargeMapOverlay.pageRoot?.mainWindowContext?.activateDashboardAction("map") }
         border.width: 1
 
         Text {

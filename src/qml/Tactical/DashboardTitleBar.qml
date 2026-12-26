@@ -3,7 +3,15 @@ import QtQuick
 Rectangle {
     id: root
 
+    property bool reverseRail: false
     property string title
+    onTitleChanged: if (edge) edge.sweep()
+    SignalRail {
+        id: edge
+        reverse: root.reverseRail
+        accent: root.tint
+        delay: 60
+    }
     property string icon
     property string subtitle
     property string trailing

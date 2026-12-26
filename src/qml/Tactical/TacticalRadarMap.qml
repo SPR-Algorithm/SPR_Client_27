@@ -356,6 +356,12 @@ Rectangle {
         width: Math.max(0, root.width - 2 * x)
         height: root.visualScale
         color: "#34444b"
+        SignalRail {
+            objectName: "mapEdgePulse"
+            accent: root.allyIsBlue ? "#85c6f2" : "#fa9083"
+            reverse: root.allyIsBlue
+            ambient: root.largeView
+        }
     }
 
     Rectangle {
@@ -887,7 +893,8 @@ Rectangle {
                 compact: !root.largeView
                 isBase: modelData.base
                 readonly property bool ownerRed: modelData.base ? modelData.red
-                    : (root.objectiveData[modelData.key + "OwnerRed"] ?? modelData.red)
+                    : (root.objectiveData[modelData.key + "ControllerRed"]
+                       ?? root.objectiveData[modelData.key + "OwnerRed"] ?? modelData.red)
                 teamColor: ownerRed ? root.redColor : root.blueColor
                 hp: root.objectiveData[modelData.key + "Hp"]
                 maxHp: (modelData.base ? root.gameDataContext?.redBaseMaxHealth

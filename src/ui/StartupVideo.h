@@ -21,9 +21,12 @@ protected:
 
 private:
   void finish(const char *reason);
+  void setIntroTrack(const QUrl &track);
+  void syncIntroAudio();
 
   MainWindow &m_window;
   QMediaPlayer *m_player = nullptr;
+  QMediaPlayer *m_introAudio = nullptr;
   QVideoFrame m_frame;
   qreal m_opacity = 1;
   bool m_playingIntro = false;

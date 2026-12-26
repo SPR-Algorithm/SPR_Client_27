@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
 #include "StartupVideo.h"
 #include "MainWindow.h"
+#include "LocalAudio.h"
 
 #include <QApplication>
+#include <QAudioOutput>
 #include <QFileInfo>
 #include <QKeyEvent>
 #include <QMediaPlayer>
@@ -24,9 +26,10 @@ void StartupVideo::play() {
     m_window.showAfterStartup();
     return;
   }
-  const QString videoPath = qEnvironmentVariable(
-      "RM_BOOT_VIDEO",
-      QCoreApplication::applicationDirPath() + QStringLiteral("/resources/videos/boot.mp4"));
+  const QString folder = QCoreApplication::applicationDirPath() + QStringLiteral("/resources/videos/");
+  const QString enhanced = folder + QStringLiteral("boot-hq.mp4");
+  const QString videoPath = qEnvironmentVariable("RM_BOOT_VIDEO",
+      QFileInfo(enhanced).isReadable() ? enhanced : folder + QStringLiteral("boot.mp4"));
   const QFileInfo videoFile(videoPath);
   if (!videoFile.isFile() || !videoFile.isReadable()) {
     m_window.showAfterStartup();
@@ -39,7 +42,10 @@ void StartupVideo::play() {
   m_player->setVideoSink(sink);
   connect(sink, &QVideoSink::videoFrameChanged, this, [this](const QVideoFrame &frame) {
     if (m_playingIntro && frame.isValid()) {
+      const bool firstFrame = !m_frame.isValid();
       m_frame = frame;
+      if (firstFrame)
+        syncIntroAudio();
       update();
     }
   });
@@ -53,6 +59,33 @@ void StartupVideo::play() {
   });
   connect(m_player, &QMediaPlayer::errorOccurred, this,
           [this](QMediaPlayer::Error, const QString &) { finish("playback error"); });
+
+  if (!qEnvironmentVariableIntValue("RM_DISABLE_AUDIO") &&
+      !qEnvironmentVariableIntValue("RM_MUTE_BOOT") &&
+      !m_window.startOpeningMusic()) {
+    const auto track = LocalAudio::intro(LocalAudio::directory());
+    if (!track.isEmpty()) {
+      setIntroTrack(track);
+    } else {
+      auto *output = new QAudioOutput(m_player);
+      output->setVolume(m_window.effectVolume());
+      m_player->setAudioOutput(output);
+
+      // Older HQ exports discarded audio. Reuse the sibling original only
+      // for those files, keeping a single playback clock for normal videos.
+      const QFileInfo original(videoFile.dir(), QStringLiteral("boot.mp4"));
+      if (videoFile.fileName() == "boot-hq.mp4" && original.isFile() && original.isReadable()) {
+        connect(m_player, &QMediaPlayer::mediaStatusChanged, this,
+                [this, original](QMediaPlayer::MediaStatus status) {
+          if (status == QMediaPlayer::LoadedMedia && m_playingIntro &&
+              !m_player->hasAudio() && !m_introAudio) {
+            m_player->setAudioOutput(nullptr);
+            setIntroTrack(QUrl::fromLocalFile(original.absoluteFilePath()));
+          }
+        });
+      }
+    }
+  }
 
   m_playingIntro = true;
   // Avoid repainting the entire dashboard for every video frame.
@@ -70,6 +103,51 @@ void StartupVideo::play() {
     m_player->play();
 }
 
+void StartupVideo::setIntroTrack(const QUrl &track) {
+  m_introAudio = new QMediaPlayer(m_player);
+  m_introAudio->setObjectName(QStringLiteral("introAudio"));
+  auto *output = new QAudioOutput(m_introAudio);
+  output->setVolume(m_window.effectVolume());
+  m_introAudio->setAudioOutput(output);
+  connect(m_introAudio, &QMediaPlayer::errorOccurred, this,
+          [](QMediaPlayer::Error, const QString &error) {
+            qWarning() << "Startup soundtrack unavailable:" << error;
+          });
+  connect(m_introAudio, &QMediaPlayer::mediaStatusChanged, this,
+          [this](QMediaPlayer::MediaStatus status) {
+            if (status == QMediaPlayer::LoadedMedia)
+              syncIntroAudio();
+          });
+  connect(m_player, &QMediaPlayer::playbackStateChanged, this, &StartupVideo::syncIntroAudio);
+  connect(m_player, &QMediaPlayer::positionChanged, this, &StartupVideo::syncIntroAudio);
+  m_introAudio->setSource(track);
+}
+
+void StartupVideo::syncIntroAudio() {
+  if (!m_introAudio || !m_playingIntro || !m_frame.isValid())
+    return;
+  const auto status = m_introAudio->mediaStatus();
+  if (status == QMediaPlayer::LoadingMedia || status == QMediaPlayer::InvalidMedia ||
+      status == QMediaPlayer::EndOfMedia || !m_introAudio->hasAudio())
+    return;
+  if (!m_player->isPlaying()) {
+    if (m_introAudio->isPlaying())
+      m_introAudio->pause();
+    return;
+  }
+  const qint64 position = m_player->position();
+  if (m_introAudio->duration() > 0 && position >= m_introAudio->duration()) {
+    if (m_introAudio->isPlaying())
+      m_introAudio->stop();
+    return;
+  }
+  // Follow a delayed first frame or a seek, without restarting a short track.
+  if (m_introAudio->isSeekable() && qAbs(position - m_introAudio->position()) > 180)
+    m_introAudio->setPosition(position);
+  if (!m_introAudio->isPlaying())
+    m_introAudio->play();
+}
+
 void StartupVideo::paintEvent(QPaintEvent *) {
   QPainter painter(this);
   painter.setOpacity(m_opacity);
@@ -77,7 +155,9 @@ void StartupVideo::paintEvent(QPaintEvent *) {
     painter.fillRect(rect(), QColor("#101820"));
     return;
   }
+  painter.setRenderHint(QPainter::SmoothPixmapTransform);
   QVideoFrame::PaintOptions options;
+  options.aspectRatioMode = Qt::KeepAspectRatio;
   options.backgroundColor = Qt::black;
   m_frame.paint(&painter, rect(), options);
   if (m_playingIntro) {
@@ -126,6 +206,12 @@ void StartupVideo::finish(const char *reason) {
   if (!m_playingIntro)
     return;
   m_playingIntro = false;
+  if (auto *output = m_player->audioOutput())
+    output->setMuted(true);
+  if (m_introAudio) {
+    m_introAudio->stop();
+    m_introAudio = nullptr;
+  }
   qInfo() << "Startup video:" << reason;
   // The sink can deliver an empty frame at EOF. Hold the last real picture
   // until the two halves of the dashboard have started to meet.

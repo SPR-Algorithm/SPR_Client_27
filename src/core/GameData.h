@@ -1268,6 +1268,11 @@ signals:
 
   // 数据更新信号
   void robotDataUpdated(quint8 robotId);
+  void globalHealthSample(int robotId, int hp);
+  void territoryControlChanged(bool friendly);
+  void dartImpact(bool redAttacker);
+  void assemblyOutcome(int code);
+  void buffGained(int type, int level);
   void myRobotUpdated(); // 新增信号：主视角机器人数据更新
   void baseHealthUpdated(TeamColor team);
   void baseAttacked(TeamColor team);
@@ -1386,6 +1391,7 @@ signals:
 
   // 己方堡垒被对方占领计时到 1s 时触发一次提示
   void allyFortressOccupationAlertTriggered();
+  void heavyUpgradeConfirmed();
 
   // 飞镖指令请求信号
   void siloCommandRequested(int targetId, bool open, bool launchConfirm);
@@ -1559,6 +1565,8 @@ private:
   int m_dashboardHeavyElapsed = -1;
   qint64 m_dashboardStatusAt = 0;
   qint64 m_dashboardUnitsAt = 0;
+  qint64 m_dashboardHpAt = 0;
+  QVariantMap m_dashboardLogistics;
   qint64 m_dashboardHeatAt = 0;
   double m_dashboardHeat = 0;
   qint64 m_dashboardHeatPenaltyUntil = 0;

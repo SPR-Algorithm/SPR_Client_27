@@ -28,10 +28,11 @@
 | `resources/crosshair/**` | 可发布 | 已按素材台账中的固定快照批准公开。 |
 | `resources/icons/**` | 可发布 | 已按素材台账中的固定快照批准公开。 |
 | `resources/images/**` | 可发布 | 来自上游公开快照。SPR 角色矢量图依据仓库内的上游头像绘制。2027 地图单独适用下方许可。 |
-| `resources/sounds/**` | 可发布 | 已按素材台账中的固定快照批准公开。 |
+| `resources/sounds/**` | 可发布 | 保留原有 31 项，另含下方记录的 16 个指挥屏短音。 |
 | `resources/sundry_icon.png` | 可发布 | 已按素材台账中的固定快照批准公开。 |
 | `sim/server/static/minimap_bg.png` | 可发布 | 已按素材台账中的固定快照批准公开。 |
 | `resources/images-2-*`、`tmp_*.png` | 排除公开发行 | 重复资源、抽取结果或临时对比图，不属于正式发行内容。 |
+| `resources/local-audio/**` | 仅本地使用 | 用户自行提供的开场音轨和界面音效。由启动脚本定位，不纳入 Git、QRC 或公开运行包。 |
 | `resources/videos/**` | 排除公开发行 | 该目录按仓库规则忽略；发布演示视频应另行脱敏，并取得画面、声音和参与者授权。 |
 | `resources/videos/boot.mp4` | 仅本地使用 | 原版来自 [dsh-robomaster-boot](https://github.com/6ch3oh/dsh-robomaster-boot/tree/a9ebeaee433bddc9863095fa1fb643109b93dcaf)。保留原版画面与声音。片中音乐、赛场镜头和徽标的再分发许可未确认，源码和公开运行包均不附带此文件。 |
 | 官方 PDF | 已从公开树排除 | 属于 DJI/RoboMaster 官方资料。公开可下载不等于允许随仓库再次分发；仓库只保留官方链接、版本和校验信息。 |
@@ -44,6 +45,28 @@
 
 文件完整性检查和再分发授权是两项独立要求。新增 MOV、M4A 或音频时，应人工复核 `title`、
 `comment`、`location`、`device`、`creation_time` 等元数据，清理隐私后保留原始授权证据。
+
+## 2027 指挥屏短音
+
+`resources/sounds/console/` 中的 16 个 WAV 使用下列 13 条 [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) 音效。取自各作者在 Freesound 发布的高质量试听文件。逐条截取动作、调整音量并处理首尾，转为 48 kHz、16 位立体声 PCM。不改变音高或速度。没有使用原游戏音轨。
+
+| 客户端文件 | 来源 | 作者 |
+| --- | --- | --- |
+| `dock.wav`、`online.wav`、`select.wav`、`confirm.wav` | [Sci-fi Menu UI Sounds](https://freesound.org/people/unfa/sounds/244266/) | `unfa` |
+| `rail.wav` | [Metallic Whoosh.wav](https://freesound.org/people/MissCellany/sounds/240640/) | `MissCellany` |
+| `open.wav` | [Sci_fi_Door.wav](https://freesound.org/people/_Creature_/sounds/642709/) | `_Creature_` |
+| `close.wav` | [door closing.mp3](https://freesound.org/people/nichols8917/sounds/339632/) | `nichols8917` |
+| `shutter.wav` | [Sci-Fi Doors-Airlock Sound Effect](https://freesound.org/people/RyanKingArt/sounds/607265/) | `RyanKingArt` |
+| `switch.wav` | [Sci Fi UI Button Sound 019.wav](https://freesound.org/people/crash_358/sounds/615543/) | `crash_358` |
+| `base.wav` | [Space Title SFX.aif](https://freesound.org/people/mattpavone/sounds/76177/) | `mattpavone` |
+| `outpost.wav` | [Bolt lock.WAV](https://freesound.org/people/DDT197/sounds/445774/) | `DDT197` |
+| `rack3.wav` | [slide_big_2.wav](https://freesound.org/people/blaukreuz/sounds/459643/) | `blaukreuz` |
+| `rack5.wav` | [slide_big_1.wav](https://freesound.org/people/blaukreuz/sounds/459644/) | `blaukreuz` |
+| `rack1.wav` | [slide_big_5.wav](https://freesound.org/people/blaukreuz/sounds/459646/) | `blaukreuz` |
+| `upgrade.wav` | [Sci-Fi Mechanical Door](https://freesound.org/people/CheatinSloth/sounds/739197/) | `CheatinSloth` |
+| `warn.wav` | [01 - Alarms & Beeps - Cannot Execute A](https://freesound.org/people/Snoops_Audio1/sounds/807650/) | `Snoops_Audio1` |
+
+本机语音和音乐放在 `resources/local-audio/`，不随源码或安装包分发。路径与触发方式见[音效说明](docs/getting-started/optional-audio-pack.md#开场和菜单)。
 
 ## 新增素材登记
 

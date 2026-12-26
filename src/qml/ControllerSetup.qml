@@ -7,6 +7,7 @@ import QtQuick.Layouts
 
 Item {
     id: root
+    signal interaction()
     required property var link
     required property int profile
     readonly property var snapshot: link?.status ?? ({})
@@ -109,6 +110,7 @@ Item {
                         visible: !root.preview
                         spacing: 10
                         TerminalSelect {
+                            onActivated: root.interaction()
                             id: serialPort
                             objectName: "controllerSerialPort"
                             Layout.fillWidth: true
@@ -121,7 +123,10 @@ Item {
                         TerminalButton {
                             text: "刷新"
                             enabled: !root.snapshot.open
-                            onClicked: root.link.refreshPorts()
+                            onClicked: {
+                                root.interaction()
+                                root.link.refreshPorts()
+                            }
                         }
                     }
                     RowLayout {
@@ -130,6 +135,7 @@ Item {
                         spacing: 12
                         Caption { text: "波特率" }
                         TerminalSelect {
+                            onActivated: root.interaction()
                             id: baudRate
                             Layout.fillWidth: true
                             model: [115200, 230400, 460800]
@@ -160,6 +166,7 @@ Item {
                         TerminalButton {
                             text: copyTimer.running ? "已复制" : "复制"
                             onClicked: {
+                                root.interaction()
                                 command.selectAll()
                                 command.copy()
                                 command.deselect()
@@ -177,14 +184,20 @@ Item {
                             primary: serialPort.currentIndex >= 0
                             text: "打开串口"
                             enabled: serialPort.currentIndex >= 0 && !root.snapshot.open
-                            onClicked: root.link.openSerial(String(serialPort.currentValue), Number(baudRate.currentText))
+                            onClicked: {
+                                root.interaction()
+                                root.link.openSerial(String(serialPort.currentValue), Number(baudRate.currentText))
+                            }
                         }
                         TerminalButton {
                             objectName: "localPreviewButton"
                             Layout.fillWidth: true
                             text: root.preview ? "结束本机联调" : root.snapshot.open ? "断开串口" : "本机联调"
                             primary: !root.snapshot.open && serialPort.currentIndex < 0
-                            onClicked: root.snapshot.open ? root.link.closeLink() : root.link.startLocalPreview()
+                            onClicked: {
+                                root.interaction()
+                                root.snapshot.open ? root.link.closeLink() : root.link.startLocalPreview()
+                            }
                         }
                     }
                     Caption {
@@ -228,7 +241,10 @@ Item {
                         accent: root.armed ? root.warning : root.feedbackColor
                         enabled: root.armed || !!root.snapshot.canForward
                         text: root.armed ? "停止转发" : "连接车端机械臂"
-                        onClicked: root.link.setForwarding(!root.armed)
+                        onClicked: {
+                            root.interaction()
+                            root.link.setForwarding(!root.armed)
+                        }
                     }
                 }
             }

@@ -20,7 +20,7 @@
 #include <cmath>
 #include "PopupStateMachine.h"
 
-static QString getRobotName(int robotId);
+static QString getRobotName(int robotId, bool season2027);
 static QString getRobotColor(int robotId);
 
 namespace {
@@ -290,7 +290,7 @@ bool isBattleStage(GameStage stage) {
 
 QString officialEventPopupMessageForEvent(const robomaster::Event &data,
                                           const RobotData *currentRobot,
-                                          int currentRuneType) {
+                                          int currentRuneType, bool season2027) {
   const int eventId = data.event_id();
   const QString param = QString::fromStdString(data.param()).trimmed();
   const TeamColor currentTeam = currentRobot ? currentRobot->team : TeamColor::RED;
@@ -311,14 +311,14 @@ QString officialEventPopupMessageForEvent(const robomaster::Event &data,
         if (killerId % 100 == 10 || killerId == victimId) {
           const TeamColor victimTeam = victimId >= 100 ? TeamColor::BLUE : TeamColor::RED;
           return QStringLiteral("%1方%2机器人阵亡")
-              .arg(teamText(victimTeam), getRobotName(victimId));
+              .arg(teamText(victimTeam), getRobotName(victimId, season2027));
         }
 
         const TeamColor killerTeam = killerId >= 100 ? TeamColor::BLUE : TeamColor::RED;
         const TeamColor victimTeam = victimId >= 100 ? TeamColor::BLUE : TeamColor::RED;
         return QStringLiteral("%1方%2机器人击毁了%3方%4机器人")
-            .arg(teamText(killerTeam), getRobotName(killerId),
-                 teamText(victimTeam), getRobotName(victimId));
+            .arg(teamText(killerTeam), getRobotName(killerId, season2027),
+                 teamText(victimTeam), getRobotName(victimId, season2027));
       }
     }
     return QStringLiteral("机器人击毁事件");
@@ -2271,6 +2271,8 @@ void GameData::updateRobotDynamicStatus(const robomaster::RobotDynamicStatus &da
   if (!partial || data.has_current_health()) {
     if (partial && robot->status == RobotStatus::DESTROYED && data.current_health() > 0)
       resetInjuryStatsOnRespawn();
+    if (partial)
+      m_dashboardHpAt = QDateTime::currentMSecsSinceEpoch();
     robot->currentHP = qMin(data.current_health(), 65535u);
     robot->currentRoundMaxHP = qMax(robot->currentRoundMaxHP, robot->currentHP);
   }
@@ -2421,14 +2423,14 @@ void GameData::eventInfo(const robomaster::Event &data) {
               if(killerId == victimId || killerId % 100 == 10 ){
                 addSystemMessage(
                   QStringLiteral("%1%2机器人阵亡")
-                      .arg(killerTeamText, getRobotName(killerId)),
+                      .arg(victimTeamText, getRobotName(victimId, uses2027Protocol())),
                   messageColor);
               }
               else{
                 addSystemMessage(
                     QStringLiteral("%1%2机器人击毁了%3%4机器人")
-                        .arg(killerTeamText, getRobotName(killerId),
-                            victimTeamText, getRobotName(victimId)),
+                        .arg(killerTeamText, getRobotName(killerId, uses2027Protocol()),
+                            victimTeamText, getRobotName(victimId, uses2027Protocol())),
                     messageColor);
                 }
           }
@@ -2615,6 +2617,7 @@ void GameData::eventInfo(const robomaster::Event &data) {
       if ((isRedTeam || isBlueTeam) && okTarget) {
           if (uses2027Protocol() && m_gameState.gameProgress == GameStage::BATTLE &&
               targetId >= 1 && targetId <= 5) {
+            emit dartImpact(isRedTeam);
             auto &targets = isRedTeam ? m_dashboardRedDarts : m_dashboardBlueDarts;
             if (targets.size() < dartTotal())
               targets.append(targetId);
@@ -2913,18 +2916,23 @@ void GameData::updateGlobalUnitStatus(const robomaster::GlobalUnitStatus &data) 
       saveProvided("redOutpostControl", data.has_outpost_status(), data.outpost_status());
       saveProvided("blueOutpostControl", data.has_enemy_outpost_status(),
                    data.enemy_outpost_status());
-      // The position remains R/B. Only complete control determines the station owner.
-      const auto saveOutpostOwner = [this, allyTeam, enemyTeam](
+      // The physical R/B station, its permanent owner and the team
+      // temporarily controlling the territory are three different facts.
+      const auto saveControl = [this, isBluePerspective](
           const QString &key, bool present, quint32 control) {
-        if (present && (control == 1 || control == 4)) {
-          const auto owner = control == 1 ? allyTeam : enemyTeam;
-          m_territoryStatus.insert(key, owner == TeamColor::RED);
+        if (!present)
+          return;
+        if (control < 1 || control > 4) {
+          m_territoryStatus.remove(key + "ControllerRed");
+          return;
         }
+        const bool controllingRed = (control <= 2) != isBluePerspective;
+        m_territoryStatus.insert(key + "ControllerRed", controllingRed);
+        if (control == 1 || control == 4)
+          m_territoryStatus.insert(key + "OwnerRed", controllingRed);
       };
-      saveOutpostOwner(QStringLiteral("redOutpostOwnerRed"),
-                       data.has_outpost_status(), data.outpost_status());
-      saveOutpostOwner(QStringLiteral("blueOutpostOwnerRed"),
-                       data.has_enemy_outpost_status(), data.enemy_outpost_status());
+      saveControl("redOutpost", data.has_outpost_status(), data.outpost_status());
+      saveControl("blueOutpost", data.has_enemy_outpost_status(), data.enemy_outpost_status());
 
       if (data.has_outpost_health()) {
         m_redOutpostData.isDestroyed = data.outpost_health() == 0;
@@ -3009,6 +3017,8 @@ void GameData::updateGlobalUnitStatus(const robomaster::GlobalUnitStatus &data) 
       robot->lastDamageTime = QDateTime::currentDateTime();
     }
 
+    if (official2027)
+      emit globalHealthSample(robotId, globalHp);
     emit robotDataUpdated(static_cast<quint8>(robotId));
     return globalHp;
   };
@@ -3132,19 +3142,11 @@ void GameData::applyOfficialGameStateSnapshot(GameStage stage,
   const bool shouldResetDartHits =
       enteredBattle || advancedRound || stage == GameStage::SETTLEMENT;
   if (uses2027Protocol() && stage != GameStage::SETTLEMENT &&
-      (enteredBattle || roundChanged || (stageChanged && stage == GameStage::PREPARATION)))
+      (enteredBattle || roundChanged ||
+       (stageChanged && (stage == GameStage::PREPARATION || stage == GameStage::NOT_STARTED))))
     resetDashboardRound();
   if (uses2027Protocol() && previousStage == GameStage::BATTLE && stageChanged)
     resetDashboardRespawn();
-  if (uses2027Protocol() && advancedRound) {
-    m_territoryStatus.remove(QStringLiteral("redFortressRemainingSec"));
-    m_territoryStatus.remove(QStringLiteral("blueFortressRemainingSec"));
-    m_territoryStatus.remove(QStringLiteral("redBaseControl"));
-    m_territoryStatus.remove(QStringLiteral("blueBaseControl"));
-    m_territoryStatus.remove(QStringLiteral("redOutpostOwnerRed"));
-    m_territoryStatus.remove(QStringLiteral("blueOutpostOwnerRed"));
-  }
-
   //进入新回合
   if (currentRound > 0 && m_gameState.currentRound < currentRound) {
     m_gameState.lastRound = m_gameState.currentRound;
@@ -3461,15 +3463,22 @@ void GameData::updateGameState(const robomaster::GameInfo &data) {
 //MQTT GameStatus更新
 void GameData::updateGameStatus(const robomaster::GameStatus &data){
     const bool partial = uses2027Protocol();
+    const auto lastWinner = m_officialWinner;
+    const auto lastReason = m_officialEndReason;
     const GameStage stage = partial && !data.has_current_stage()
         ? getCurrentStage() : static_cast<GameStage>(data.current_stage());
     if (partial) {
       if (data.current_stage() > 5 || data.ByteSizeLong() == 0 ||
           (!data.has_current_stage() && !m_dashboardStatusAt))
         return;
-      if (data.has_current_stage() || data.has_stage_countdown_sec())
+      if (data.has_current_stage() || data.has_stage_countdown_sec() || data.has_stage_elapsed_sec())
         m_dashboardStatusAt = QDateTime::currentMSecsSinceEpoch();
       if (stage == GameStage::SETTLEMENT) {
+        if (getCurrentStage() != GameStage::SETTLEMENT ||
+            (data.has_current_round() && data.current_round() != currentRound())) {
+          m_officialWinner = 255;
+          m_officialEndReason = 255;
+        }
         if (data.has_game_result() && data.game_result() <= 2)
           m_officialWinner = static_cast<quint8>(data.game_result());
         if (data.has_end_reason() && data.end_reason() <= 7)
@@ -3491,6 +3500,12 @@ void GameData::updateGameStatus(const robomaster::GameStatus &data){
         partial && !data.has_blue_score() ? blueScore() : qMin(data.blue_score(), 65535u),
         partial && !data.has_current_round() ? currentRound() : qMin(data.current_round(), 255u),
         partial && !data.has_is_paused() ? is_paused() : data.is_paused());
+    if (partial && stage == GameStage::SETTLEMENT && previousStage == stage &&
+        (lastWinner != m_officialWinner || lastReason != m_officialEndReason)) {
+      // The scores and stage need not change when a delayed verdict arrives.
+      emit gameStateUpdated();
+      emitDataChanged();
+    }
     if (tracksHeavyInstallation() && data.has_stage_elapsed_sec() &&
         data.stage_elapsed_sec() >= 0) {
       m_dashboardHeavyElapsed = data.stage_elapsed_sec();
@@ -3511,7 +3526,17 @@ void GameData::updateGlobalLogisticsStatus(
   const quint32 previousEncryptionLevel = logistics.encryptionLevel;
 
   const bool partial = uses2027Protocol();
-  const bool firstEconomy = partial && data.has_remaining_economy() && m_dashboardPreviousEconomy < 0;
+  const auto previousCount = m_dashboardLogistics.size();
+  if (partial) {
+    if (data.has_remaining_economy())
+      m_dashboardLogistics.insert("available", data.remaining_economy());
+    if (data.has_total_economy_obtained())
+      m_dashboardLogistics.insert("earned", QVariant::fromValue<quint64>(data.total_economy_obtained()));
+    if (data.has_tech_level())
+      m_dashboardLogistics.insert("tech", data.tech_level());
+    if (data.has_encryption_level())
+      m_dashboardLogistics.insert("encryption", data.encryption_level());
+  }
   if (!partial || data.has_remaining_economy())
     logistics.remainingEconomy = data.remaining_economy();
   if (partial && data.has_remaining_economy()) {
@@ -3546,7 +3571,7 @@ void GameData::updateGlobalLogisticsStatus(
     emit currentTeamEconomyChanged();
   }
 
-  if (firstEconomy || previousRemainingEconomy != logistics.remainingEconomy ||
+  if (previousCount != m_dashboardLogistics.size() || previousRemainingEconomy != logistics.remainingEconomy ||
       previousTotalEconomyObtained != logistics.totalEconomyObtained ||
       previousTechLevel != logistics.techLevel ||
       previousEncryptionLevel != logistics.encryptionLevel) {
@@ -3785,17 +3810,29 @@ void GameData::updateBuff(const robomaster::Buff &data) {
   }
 
   //更新对应机器人的增益
-  slot->level = buffLevel;
-  slot->maxTime = buffMaxTime;
-  slot->leftTimeAtSync = buffLeftTime;
-  if (uses2027Protocol())
-    m_dashboardBuffTimes.insert(int(robotId) * 8 + buffType, m_gameState.gameTime);
+  const bool patch = uses2027Protocol();
+  const int age = qMax(0, m_dashboardBuffTimes.value(int(robotId) * 8 + buffType,
+                                                     m_gameState.gameTime) - m_gameState.gameTime);
+  const bool inactive = int(slot->leftTimeAtSync) <= age || slot->level == 0;
+  if (!patch || data.has_buff_level())
+    slot->level = buffLevel;
+  if (!patch || data.has_buff_max_time())
+    slot->maxTime = buffMaxTime;
+  // A level-only correction must neither cancel nor restart the countdown.
+  if (!patch || data.has_buff_left_time()) {
+    slot->leftTimeAtSync = buffLeftTime;
+    if (patch)
+      m_dashboardBuffTimes.insert(int(robotId) * 8 + buffType, m_gameState.gameTime);
+  }
   robot->lastUpdateTime = QDateTime::currentDateTime();
 
   emit robotDataUpdated(robotId);
   if (robotId == m_currentRobotId) {
     emit myRobotUpdated();
   }
+  if (patch && robotId == m_currentRobotId && inactive && slot->level != 0 &&
+      (data.has_buff_left_time() ? buffLeftTime > 0 : int(slot->leftTimeAtSync) > age))
+    emit buffGained(buffType, slot->level);
   emit buffPointUpdated();
   emitDataChanged();
 }
@@ -3818,11 +3855,9 @@ void GameData::processGameResult(quint8 winner) {
   emitDataChanged();
 }
 
-// 根据战斗阶段起点与结算阶段当前比分的增量判定胜利方。
-// 返回值：0=平局,1=红方,2=蓝方
+// 0=平局，1=红方，2=蓝方。2027 结算中尚未收到胜方时返回 255。
 quint8 GameData::determineWinner() const {
-  if (uses2027Protocol() && m_gameState.gameProgress == GameStage::SETTLEMENT &&
-      m_officialWinner <= 2)
+  if (uses2027Protocol() && m_gameState.gameProgress == GameStage::SETTLEMENT)
     return m_officialWinner;
   if (m_hasBattleScoreBaseline) {
     const int redDelta = redRoundScoreDelta();
@@ -4144,6 +4179,56 @@ void GameData::processProtocolData(
     const int eventId = evt.event_id();
     const QString param = QString::fromStdString(evt.param()).trimmed();
 
+    if (uses2027Protocol()) {
+      // §2.2.7 numbers 5–8 were reassigned. Do not dispatch them to the
+      // 2026 sniper/air-support handlers or reuse their popup strings.
+      if (eventId < 1 || eventId > 16)
+        break;
+      if (eventId >= 5 && eventId <= 8) {
+        if (!hasBases())
+          break;
+        const bool station = eventId <= 6;
+        const bool redSite = eventId == 5 || eventId == 7;
+        bool ok = false;
+        const int code = param.toInt(&ok);
+        if (!ok || code < 1 || code > (station ? 4 : 2))
+          break;
+        const bool temporary = station ? (code % 2 == 1) : (code == 2);
+        const bool controllerRed = station ? (code <= 2) : (redSite != temporary);
+        const bool friendly = controllerRed == (m_currentRobotId < 100);
+        const QString key = (redSite ? QStringLiteral("red") : QStringLiteral("blue"))
+            + (station ? QStringLiteral("Outpost") : QStringLiteral("Base"));
+        // Event parameters are absolute. GlobalUnitStatus outpost codes
+        // describe ally/enemy relative to the receiving seat.
+        if (station) {
+          m_territoryStatus.insert(key + "Control", friendly ? (temporary ? 2 : 1) : (temporary ? 3 : 4));
+          m_territoryStatus.insert(key + "ControllerRed", controllerRed);
+          if (!temporary)
+            m_territoryStatus.insert(key + "OwnerRed", controllerRed);
+        } else {
+          m_territoryStatus.insert(key + "Control", code);
+        }
+        m_territoryStatus.remove(key + "ProgressSec");
+        const QString text = QStringLiteral("%1方%2控制 %3 %4")
+            .arg(controllerRed ? "红" : "蓝", temporary ? "临时" : "完全",
+                 redSite ? "R" : "B", station ? "前哨阵地" : "基地阵地");
+        addSystemMessage(text, controllerRed ? "#ff998a" : "#91cfff");
+        emit territoryControlChanged(friendly);
+        emit officialEventPopupRequested(eventId, text);
+        emitDataChanged();
+        break;
+      }
+      if (eventId == 1 || eventId == 9) {
+        const auto fields = QString(param).replace(QStringLiteral("，"), QStringLiteral(",")).split(',');
+        bool ok1 = false, ok2 = false;
+        const uint first = fields.value(0).toUInt(&ok1);
+        const uint second = fields.value(1).toUInt(&ok2);
+        if (fields.size() != 2 || !ok1 || !ok2 || first > 255 || second > 255 ||
+            (eventId == 9 && (first < 1 || first > 2 || second < 1 || second > 5)))
+          break;
+      }
+    }
+
     if (eventId == 0x0101) {
       bool ok = false;
       const quint32 eventData = param.toUInt(&ok);
@@ -4312,7 +4397,17 @@ void GameData::processProtocolData(
     if (uses2027Protocol() && eventId >= 14 && eventId <= 16) {
       switch (eventId) {
       case 14: officialPopupMessage = QStringLiteral("重装战亡临时激活，进入强制退出缓冲期"); break;
-      case 15: officialPopupMessage = QStringLiteral("重装装配结果更新"); break;
+      case 15: {
+        static const QStringList results = {"装配成功", "已拔出", "装配超时", "离开装配区过久",
+            "重装战亡", "四级协作超时", "主动退出", "未检测到能量单元", "缓冲结束，强制退出"};
+        bool ok = false;
+        const int code = param.toInt(&ok);
+        if (ok && code >= 0 && code < results.size()) {
+          emit assemblyOutcome(code);
+          officialPopupMessage = QStringLiteral("重装 · ") + results.at(code);
+        }
+        break;
+      }
       case 16:
         if (recordDashboardHeavyInstallation(param))
           officialPopupMessage = QStringLiteral("己方重装已安装模块化 42 mm 发射机构");
@@ -4320,7 +4415,7 @@ void GameData::processProtocolData(
       }
     } else {
       officialPopupMessage = officialEventPopupMessageForEvent(
-          evt, getCurrentRobot(), currentRuneType());
+          evt, getCurrentRobot(), currentRuneType(), uses2027Protocol());
     }
     if (!officialPopupMessage.isEmpty()) {
       emit officialEventPopupRequested(eventId, officialPopupMessage);
@@ -4632,10 +4727,10 @@ void GameData::recordDamageEvent(const DamageEventData &data) {
 }
 
 // 辅助函数：获取机器人名称
-static QString getRobotName(int robotId) {
+static QString getRobotName(int robotId, bool season2027) {
     int id = (robotId > 100) ? (robotId - 100) : robotId;
     switch (id) {
-        case 1: return "英雄";
+        case 1: return season2027 ? "重装" : "英雄";
         case 2: return "工程";
         case 3: return "步兵3";
         case 4: return "步兵4";

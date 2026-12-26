@@ -13,12 +13,12 @@
  */
 
 #include "LayoutConstants.h"
+#include <QElapsedTimer>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QMainWindow>
 #include <QPoint>
 #include <QPointer>
-#include <QQueue>
 #include <QSize>
 #include <QStringList>
 #include <QVBoxLayout>
@@ -32,6 +32,7 @@ class QProgressBar;
 class QTimer;
 class QMediaPlayer;
 class QAudioOutput;
+class QSoundEffect;
 class QQuickWidget; // QML 嵌入组件
 class QMouseEvent;
 class QWheelEvent;
@@ -70,6 +71,7 @@ class AROverlayManager;
 class AROverlayWidget;
 class HeroVideoWidget;
 class MqttClient; // MQTT 客户端前向声明
+class MatchAudio;
 class ClientDevHooks; // 开发钩子前向声明
 class S1ProtocolManager;   // S1 协议管理器前向声明
 
@@ -94,7 +96,10 @@ public:
   explicit MainWindow(QWidget *parent = nullptr);
 
   Q_INVOKABLE void toggleSettingsPanel();
+  Q_INVOKABLE bool activateDashboardAction(const QString &action);
   void showAfterStartup();
+  bool startOpeningMusic();
+  qreal effectVolume() const { return m_effectVolume; }
 
   /**
    * @brief 析构函数
@@ -161,6 +166,9 @@ private slots:
    * @param robotType 机器人类型字符串
    */
   void onMatchProfileRequested(int index);
+  void playCue(const QString &name);
+  void previewSeat(const QString &seat);
+  void setConsoleAudioEnabled(bool enabled);
   void onSettingsLoginRequested(const QString &robotType);
   void closeSettingsPanel();
   void onSettingsLogoutRequested();
@@ -271,8 +279,13 @@ private:
   void updateSiloPanelVisibility(); // 统一同步飞镖面板的角色/阶段/模式可见性
 
   // --- 音频管理方法 ---
-  void setupAudio();                                 // 初始化音频系统
-  void playBackgroundMusic(const QString &filePath); // 播放背景音乐
+  QHash<QString, QSoundEffect *> m_consoleCues;
+  bool m_consoleAudioEnabled = true;
+  bool m_entranceAudioActive = false;
+  QElapsedTimer m_cueClock;
+  qreal m_effectVolume = 0.5;
+  MatchAudio *m_matchAudio = nullptr;
+  void setupAudio();
   void playSecondarySound(const QString &filePath,
                           int loops = -1); // 播放并列音效（不影响BGM）
   void playSoundFromResourceFolder(const QString &fileName); // 从 resources/sounds 播放提示音，空则不播放
@@ -280,7 +293,6 @@ private:
   void updateDartCanOpenSoundOnOutpostHealthChange(TeamColor team);
   void updateOutpostReviveReminder(bool isRedOutpost, int status);
   void playOutpostReviveReminder();
-  void startNextQueuedSecondarySound();
 
   // --- 辅助方法 ---
   void updateUI();                // 更新所有UI组件 (已弃用，保留兼容)
@@ -545,16 +557,6 @@ private:
   ControllerLink *m_controllerLink = nullptr;
   RM::TacticalAnalyzer *m_tacticalAnalyzer = nullptr; // 战术分析引擎
   MqttClient *m_mqttClient = nullptr;          // MQTT 客户端（可选，取决于是否找到 Qt6::Mqtt）
-  QMediaPlayer *m_bgmPlayer = nullptr;        // 背景音乐播放器
-  QAudioOutput *m_audioOutput = nullptr;      // 音频输出控制器
-  QMediaPlayer *m_secondaryPlayer = nullptr;   // 并列音效播放器
-  QAudioOutput *m_secondaryOutput = nullptr;   // 并列音频输出
-  struct SecondarySoundRequest {
-    QString filePath;
-    int loops = 1;
-  };
-  QQueue<SecondarySoundRequest> m_secondarySoundQueue;
-  bool m_secondarySoundPlaying = false;
   QTimer *m_outpostReviveReminderTimer = nullptr;
   int m_lastEnemyOutpostHealthForDartSound = -1;
   bool m_dartCanOpenDropSoundPlayed = false;
