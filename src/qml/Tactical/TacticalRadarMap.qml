@@ -356,6 +356,12 @@ Rectangle {
         width: Math.max(0, root.width - 2 * x)
         height: root.visualScale
         color: "#34444b"
+        SignalRail {
+            objectName: "mapEdgePulse"
+            accent: root.allyIsBlue ? "#85c6f2" : "#fa9083"
+            reverse: root.allyIsBlue
+            ambient: root.largeView
+        }
     }
 
     Rectangle {

@@ -3,6 +3,7 @@
 #include "ui/MainWindow.h"
 #include "ui/StartupVideo.h"
 #include "ui/LocalAudio.h"
+#include "ui/MatchAudio.h"
 #include "widgets/GameResultWidget.h"
 #include "widgets/HeroVideoWidget.h"
 #include "widgets/VideoBackgroundWidget.h"
@@ -301,6 +302,183 @@ private slots:
     QCOMPARE(resolved.value("base"), bank.value("base"));
     QCOMPARE(resolved.value("warn"), QUrl("qrc:/console/warn.wav"));
     QCOMPARE(RM::LocalAudio::resolvedCues(dir, true).value("base"), QUrl("qrc:/console/base.wav"));
+  }
+
+  void testMatchMusicAndVoices() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const auto previousDir = qgetenv("RM_LOCAL_AUDIO_DIR");
+    const auto previousTrack = qgetenv("RM_BGM_FILE");
+    const auto reset = qScopeGuard([&] {
+      if (previousDir.isNull()) qunsetenv("RM_LOCAL_AUDIO_DIR");
+      else qputenv("RM_LOCAL_AUDIO_DIR", previousDir);
+      if (previousTrack.isNull()) qunsetenv("RM_BGM_FILE");
+      else qputenv("RM_BGM_FILE", previousTrack);
+    });
+    const QDir dir(temp.path());
+    for (const auto *side : {"red", "blue"}) {
+      QVERIFY(dir.mkdir(side));
+      for (const auto *line : {"lost", "seat-6", "base-attack", "victory", "defeat", "end",
+                               "standby", "seat-7", "buff-armor", "assembly", "upgrade"}) {
+        QVERIFY(QFile::copy(":/console/confirm.wav", dir.filePath(QString(side) + "/" + line + ".wav")));
+      }
+    }
+    for (const auto *file : {"bgm.wav", "prepare.wav", "battle.wav", "cheer.wav"})
+      QVERIFY(QFile::copy(":/console/confirm.wav", dir.filePath(file)));
+    qunsetenv("RM_BGM_FILE");
+    qputenv("RM_LOCAL_AUDIO_DIR", temp.path().toLocal8Bit());
+
+    GameData data;
+    data.setMatchProfile(RM::MatchProfile::Rmuc2027);
+    data.setCurrentRobotId(103);
+    RM::MatchAudio player(data, nullptr);
+    auto *music = player.findChild<QMediaPlayer *>("matchMusic");
+    auto *voice = player.findChild<QMediaPlayer *>("matchVoice");
+    QVERIFY(music && voice);
+    music->audioOutput()->setMuted(true);
+    voice->audioOutput()->setMuted(true);
+    QSignalSpy musicChanges(music, &QMediaPlayer::sourceChanged);
+    QSignalSpy voiceChanges(voice, &QMediaPlayer::sourceChanged);
+    player.start();
+    player.start();
+    QCOMPARE(music->source().fileName(), QString("bgm.wav"));
+    QCOMPARE(music->loops(), QMediaPlayer::Infinite);
+    player.previewSeat("R6");
+    QVERIFY(voice->source().path().endsWith("/red/seat-6.wav"));
+    player.previewSeat("B6");
+    QVERIFY(voice->source().path().endsWith("/blue/seat-6.wav"));
+    QCOMPARE(data.currentRobotId(), 103);
+    player.previewSeat("B6");
+    QCOMPARE(voiceChanges.count(), 2);
+    QCOMPARE(musicChanges.count(), 1);
+
+    robomaster::GameStatus s;
+    const auto stage = [&](GameStage value) {
+      s.set_current_round(1);
+      s.set_current_stage(static_cast<int>(value));
+      data.updateGameStatus(s);
+    };
+    stage(GameStage::PREPARATION);
+    QCOMPARE(music->source().fileName(), QString("prepare.wav"));
+    stage(GameStage::SELF_CHECK);
+    stage(GameStage::COUNTDOWN);
+    QCOMPARE(musicChanges.count(), 2);
+    stage(GameStage::BATTLE);
+    QCOMPARE(music->source().fileName(), QString("battle.wav"));
+    stage(GameStage::BATTLE);
+    QCOMPARE(musicChanges.count(), 3);
+    robomaster::GlobalUnitStatus units;
+    for (int hp : {500, 250, 250, 400, 500, 250, 250, 400})
+      units.add_robot_health(hp);
+    units.set_base_health(8000);
+    data.updateGlobalUnitStatus(units);
+    voiceChanges.clear();
+    units.set_enemy_base_health(4000);
+    units.set_robot_health(5, 0);
+    data.updateGlobalUnitStatus(units);
+    QCOMPARE(voiceChanges.count(), 0);
+    units.set_robot_health(1, 0);
+    data.updateGlobalUnitStatus(units);
+    QVERIFY(voice->source().path().endsWith("/blue/lost.wav"));
+    data.recordKill(3, 103);
+    data.updateGlobalUnitStatus(units);
+    QCOMPARE(voiceChanges.count(), 1);
+    units.set_base_health(7995);
+    data.updateGlobalUnitStatus(units);
+    QVERIFY(voice->source().path().endsWith("/blue/base-attack.wav"));
+    robomaster::RoboMasterMessage event;
+    event.mutable_event()->set_event_id(11);
+    data.processProtocolData(event);
+    QCOMPARE(voiceChanges.count(), 2);
+    player.previewSeat("R6");
+    QCOMPARE(voiceChanges.count(), 2);
+
+    stage(GameStage::SETTLEMENT);
+    QCOMPARE(voiceChanges.count(), 2);
+    s.set_game_result(2);
+    data.updateGameStatus(s);
+    QVERIFY(voice->source().path().endsWith("/blue/victory.wav"));
+    data.updateGameStatus(s);
+    QCOMPARE(voiceChanges.count(), 3);
+    if (!qEnvironmentVariableIsEmpty("RM_VERIFY_BOOT_AUDIO")) {
+      QTRY_COMPARE_WITH_TIMEOUT(voice->source().fileName(), QString("cheer.wav"), 4000);
+    }
+    data.setCurrentRobotId(3);
+    s.clear_game_result();
+    stage(GameStage::BATTLE);
+    data.recordKill(103, 3);
+    QVERIFY(voice->source().path().endsWith("/red/lost.wav"));
+    s.set_game_result(2);
+    stage(GameStage::SETTLEMENT);
+    QVERIFY(voice->source().path().endsWith("/red/defeat.wav"));
+    s.clear_game_result();
+    stage(GameStage::BATTLE);
+    s.set_game_result(0);
+    stage(GameStage::SETTLEMENT);
+    QVERIFY(voice->source().path().endsWith("/red/end.wav"));
+  }
+
+  void testPreMatchTrackOverrides() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const auto oldDir = qgetenv("RM_LOCAL_AUDIO_DIR");
+    const auto restore = qScopeGuard([&] {
+      if (oldDir.isNull()) qunsetenv("RM_LOCAL_AUDIO_DIR");
+      else qputenv("RM_LOCAL_AUDIO_DIR", oldDir);
+    });
+    qputenv("RM_LOCAL_AUDIO_DIR", temp.path().toLocal8Bit());
+    const QDir dir(temp.path());
+    for (const auto *name : {"prepare.wav", "selfcheck.wav", "countdown.wav", "battle.wav",
+                             "final-minute.wav", "win.wav", "loss.wav", "draw.wav"})
+      QVERIFY(QFile::copy(":/console/confirm.wav", dir.filePath(name)));
+    GameData game;
+    game.setMatchProfile(RM::MatchProfile::Rmuc2027);
+    RM::MatchAudio player(game, nullptr);
+    auto *music = player.findChild<QMediaPlayer *>("matchMusic");
+    QVERIFY(music);
+    music->audioOutput()->setMuted(true);
+    player.start();
+    robomaster::GameStatus packet;
+    packet.set_current_round(1);
+    auto check = [&](GameStage stage, const QString &name) {
+      packet.set_current_stage(static_cast<int>(stage));
+      game.updateGameStatus(packet);
+      QCOMPARE(music->source().fileName(), name);
+    };
+    check(GameStage::PREPARATION, "prepare.wav");
+    check(GameStage::SELF_CHECK, "selfcheck.wav");
+    packet.set_stage_countdown_sec(5);
+    check(GameStage::COUNTDOWN, "countdown.wav");
+    packet.clear_stage_countdown_sec();
+    check(GameStage::BATTLE, "battle.wav");
+    QSignalSpy switches(music, &QMediaPlayer::sourceChanged);
+    packet.clear_current_stage();
+    bool reachedMinute = false;
+    for (int left : {420, 61, 60, 60, 61, 59, 0}) {
+      reachedMinute |= left == 60;
+      packet.set_stage_countdown_sec(left);
+      game.updateGameStatus(packet);
+      QCOMPARE(music->source().fileName(), !reachedMinute
+                   ? QString("battle.wav") : QString("final-minute.wav"));
+    }
+    QCOMPARE(switches.count(), 1);
+    packet.set_stage_countdown_sec(150);
+    game.updateGameStatus(packet);
+    QCOMPARE(music->source().fileName(), QString("battle.wav"));
+    packet.set_is_paused(true);
+    packet.set_stage_countdown_sec(58);
+    game.updateGameStatus(packet);
+    QCOMPARE(music->source().fileName(), QString("battle.wav"));
+    packet.set_is_paused(false);
+    game.updateGameStatus(packet);
+    QCOMPARE(music->source().fileName(), QString("final-minute.wav"));
+    game.setCurrentRobotId(103);
+    packet.set_game_result(2);
+    check(GameStage::SETTLEMENT, "win.wav");
+    packet.set_game_result(1);
+    check(GameStage::SETTLEMENT, "loss.wav");
+    packet.set_game_result(0);
+    check(GameStage::SETTLEMENT, "draw.wav");
   }
 
   void testConsoleSoundAssets() {

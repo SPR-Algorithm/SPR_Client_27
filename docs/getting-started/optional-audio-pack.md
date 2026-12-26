@@ -1,7 +1,6 @@
 # 可选比赛音效包
 
-公开源码默认不包含历史比赛 BGM、倒计时、结算和击杀语音。缺少这些文件时客户端保持静默，比赛
-状态、操作、动画和文字播报不受影响。这样可以避免把来源未确认的音频或伪造占位文件带入项目。
+2027 指挥屏自带界面短音。阵营语音与完整配乐由本机提供，缺少录音时仍可正常操作并查看文字提示。
 
 ## 开场和菜单
 
@@ -18,9 +17,43 @@
 
 界面短音使用 PCM WAV。单独指定某一步时，可用[表中的文件名](../../ASSET_LICENSES.md#2027-指挥屏短音)，例如 `base.wav` 只给基地滑入使用。正在播放的同一条录音不会叠放。
 
-- 自备的 `intro.*` 会覆盖片头原声，两者不会叠放。旧版静音的 `boot-hq.mp4` 会从同目录的 `boot.mp4` 读取声音。视频和自备音轨均不随源码分发。
+- 未设置连续配乐时，自备的 `intro.*` 会覆盖片头原声，两者不会叠放。旧版静音的 `boot-hq.mp4` 会从同目录的 `boot.mp4` 读取声音。视频和自备音轨均不随源码分发。
 - 只关闭片头声音，在 CMD 运行 `set RM_MUTE_BOOT=1` 后再启动。
 - 只替换部分短音时，其余动作仍用内置音效。临时忽略本地短音，设 `RM_BUILTIN_UI_SFX=1`。
+
+## 连续配乐与分阶段配乐
+
+把文件放进 `resources/local-audio/`，重启客户端。以下名称以 MP3 为例，也可用 WAV、FLAC、OGG、M4A。每个名字只保留一个文件。不能直接播放加密的 NCM 文件，改扩展名也无效。
+
+| 想要的效果 | 文件 |
+|---|---|
+| 从片头到指挥屏连续循环，按键跳过视频时音乐继续 | `bgm.mp3`、`Grinder.mp3` 或 `menu.mp3`，任选一个 |
+| 只在片头播放，视频结束或跳过时停 | 只放 `intro.mp3`，不要同时设置连续配乐 |
+| 准备 | `prepare.mp3` |
+| 自检、倒计时 | `selfcheck.mp3`、`countdown.mp3`，缺少时沿用准备阶段的配乐 |
+| 战斗 | `battle.mp3` |
+| 战斗最后一分钟 | `final-minute.mp3`，没有就继续原曲。按裁判倒计时切换，暂停时不抢播 |
+| 胜利、失败、平局 | `win.mp3`、`loss.mp3`、`draw.mp3`，缺少时先查 `settlement.mp3` |
+
+可用 `RM_BGM_FILE` 指定一首通用配乐的完整路径。阶段专用曲优先，缺少时沿用通用曲，再查本机的 `fallback-menu`、`fallback-prepare` 或 `fallback-battle`。切换 P、Tab、M 和图传不会重播同一首曲目。暂停比赛时音乐暂停，播报时音乐自动降低。
+
+## 红蓝阵营语音
+
+在 `resources/local-audio/` 下建 `red/` 和 `blue/` 文件夹。例如红方基地警报放 `red/base-attack.wav`，蓝方放 `blue/base-attack.wav`。通用事件可以只在上级目录放一份同名录音。选车试听直接读取被点击阵营的文件，赛中按当前登录阵营播报。
+
+| 场景 | 文件名，省略扩展名 |
+|---|---|
+| 重装工程、重装英雄、步兵上排、步兵下排、空中系统、哨兵复活 | `seat-1`、`hero`、`seat-3`、`seat-4`、`seat-6`、`seat-7` |
+| 准备、自检、就绪、开战或恢复、暂停 | `standby`、`signal`、`ready`、`online`、`hold` |
+| 基地受击、前哨损毁、前哨修复 | `base-attack`、`outpost-lost`、`rebuild` |
+| 己方阵亡、本车复活、队友复活、本车升级 | `lost`、`ready`、`reinforce`、`promoted` |
+| 装配完成、取消、重装安装确认 | `assembly`、`cancel`、`upgrade` 后接 `hero` |
+| 己方与敌方空中支援、控制权变更 | `air-own`、`air-enemy`、`station-taken`、`station-lost` |
+| 攻击、防御、修复、其他增益、能量机关 | `buff-attack`、`buff-armor`、`repaired`、`upgraded`、`tech` |
+| 目标达成、警告 | `objective`、`warning` |
+| 胜、负、平局、胜利欢呼 | `victory`、`defeat`、`end`、`cheer` |
+
+阵亡与复活需要有效事件或连续的生命值变化。警报优先于试听，重复消息合并，过期播报会被丢弃。按 P 可调整主音量、背景音乐或关闭界面短音和选车试听。
 
 ## 比赛提示音文件名
 

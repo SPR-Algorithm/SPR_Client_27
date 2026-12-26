@@ -6,6 +6,7 @@ import QtQuick.Controls.Fusion as Fusion
 import QtQuick.Layouts
 import QtQuick.Controls as Controls
 import "Tactical/DashboardFormat.js" as Format
+import "Tactical" as Tactical
 
 Rectangle {
     id: root
@@ -20,6 +21,7 @@ Rectangle {
     property bool controllerSetupVisible: false
     property bool interfaceAudioAvailable: false
     signal interfaceCue(string name)
+    signal seatPreview(string seat)
     signal interfaceAudioChanged(bool enabled)
     property string chassisSelectionText: "初始设置"
     property string shooterSelectionText: "初始设置"
@@ -43,6 +45,7 @@ Rectangle {
         if (controllerSetupVisible && controllerLink)
             controllerLink.refreshPorts()
         enterPage.restart()
+        if (setupRail) setupRail.sweep()
     }
     onVisibleChanged: {
         if (!visible) {
@@ -78,8 +81,10 @@ Rectangle {
         const index = robotOptions.indexOf(robotType)
         if (controllerSetupVisible || index < 0 || !keyFor(robotType))
             return false
-        if (selection !== index || !robotShortcutPending)
+        if (selection !== index || !robotShortcutPending) {
             interfaceCue("select")
+            seatPreview(robotType.slice(0, 2))
+        }
         selection = index
         robotShortcutPending = true
         return true
@@ -149,6 +154,18 @@ Rectangle {
                     readonly property string seat: root.robotOptions[seatIndex] ?? ""
                     readonly property int number: Number(seat.charAt(1))
                     readonly property bool chosen: root.selection === seatIndex
+                    property real lockPhase: 1
+                    onChosenChanged: {
+                        if (chosen && visible) lockIn.restart()
+                        else { lockIn.stop(); lockPhase = 1 }
+                    }
+                    NumberAnimation {
+                        id: lockIn
+                        target: tile
+                        property: "lockPhase"
+                        from: 0; to: 1
+                        duration: 1130
+                    }
                     objectName: "seat" + seat.slice(0, 2)
                     text: root.seatTitle(seat)
                     Accessible.name: text
@@ -160,6 +177,7 @@ Rectangle {
                         root.clearRobotShortcutSelection()
                         if (!tile.chosen)
                             root.interfaceCue("select")
+                        root.seatPreview(tile.seat.slice(0, 2))
                         root.selection = seatIndex
                     }
                     background: Rectangle {
@@ -169,6 +187,28 @@ Rectangle {
                         radius: 3
                         clip: true
                         Behavior on color { ColorAnimation { duration: 100 } }
+                        // Optical pass behind the portrait. Never delay the selected state.
+                        Rectangle {
+                            visible: tile.chosen && tile.lockPhase < 1
+                            height: parent.height * 1.6
+                            width: parent.width * .66
+                            anchors.verticalCenter: parent.verticalCenter
+                            x: (parent.width + 2 * width) * (row.blue ? 1 - tile.lockPhase : tile.lockPhase) - width * 1.5
+                            rotation: row.blue ? -21 : 21
+                            gradient: Gradient {
+                                orientation: Gradient.Horizontal
+                                GradientStop { position: 0; color: "transparent" }
+                                GradientStop { position: .66; color: Qt.alpha(row.tint, .25) }
+                                GradientStop { position: .70; color: Qt.alpha("#effaff", .54) }
+                                GradientStop { position: .74; color: Qt.alpha(row.tint, .16) }
+                                GradientStop { position: 1; color: "transparent" }
+                            }
+                        }
+                        Tactical.SignalRail {
+                            active: tile.chosen
+                            accent: row.tint
+                            reverse: row.blue
+                        }
                         Rectangle {
                             x: -parent.width * .38
                             y: -20
@@ -192,6 +232,7 @@ Rectangle {
                         Image {
                             anchors.horizontalCenter: parent.horizontalCenter
                             y: 12
+                            scale: 1 + .095 * Math.sin(Math.min(1, tile.lockPhase * 1.48) * Math.PI)
                             width: Math.min(90, parent.width - 4)
                             height: 49
                             sourceSize.width: 180
@@ -199,6 +240,19 @@ Rectangle {
                             source: tile.number === 2 ? Format.portrait(row.blue, 1, false)
                                 : Format.portrait(row.blue, tile.number,
                                     root.matchProfileIndex === 0 && tile.number === 1 ? true : undefined)
+                        }
+                        Repeater {
+                            model: tile.chosen ? 4 : 0
+                            Item {
+                                required property int index
+                                readonly property real pad: 6 + 10 * Math.pow(1 - tile.lockPhase, 4)
+                                x: index % 2 ? parent.width - pad : pad
+                                y: index < 2 ? pad + 2 : parent.height - pad
+                                rotation: [0, 90, 270, 180][index]
+                                opacity: .52 + .45 * Math.sin(tile.lockPhase * Math.PI)
+                                Rectangle { width: 8; height: 1; color: row.tint }
+                                Rectangle { width: 1; height: 8; color: row.tint }
+                            }
                         }
                         Rectangle {
                             x: 5
@@ -289,6 +343,13 @@ Rectangle {
         y: 1
         width: parent.width - 2
         height: 76
+        Tactical.SignalRail {
+            id: setupRail
+            objectName: "settingsPulse"
+            ambient: true
+            accent: root.controllerSetupVisible ? root.accent : root.seatColor
+            reverse: root.controllerSetupVisible
+        }
         gradient: Gradient {
             orientation: Gradient.Horizontal
             GradientStop { position: 0; color: "#243e52" }

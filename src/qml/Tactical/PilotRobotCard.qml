@@ -39,6 +39,15 @@ Rectangle {
     border.color: Qt.tint("#526979", Qt.alpha(accent, 0.43))
     clip: true
 
+    SignalRail {
+        id: statusPulse
+        accent: root.accent
+        reverse: root.blue
+        anchors.leftMargin: 4
+        anchors.rightMargin: 4
+    }
+    onStateTextChanged: if (statusPulse) statusPulse.sweep()
+
     Canvas {
         id: face
         anchors.fill: parent

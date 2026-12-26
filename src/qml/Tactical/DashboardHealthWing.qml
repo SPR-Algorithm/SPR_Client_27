@@ -71,6 +71,35 @@ Item {
         }
     }
 
+    // Only the lost section lingers. The live bar and label always show the latest packet.
+    component DamageTrace: QtObject {
+        id: trace
+        property var hp
+        property var previous
+        property real fromHp: 0
+        property real fade: 1
+        property NumberAnimation release: NumberAnimation {
+            target: trace; property: "fade"
+            from: 0; to: 1
+            duration: 1150
+            onRunningChanged: if (!running && bars) bars.requestPaint()
+        }
+        onHpChanged: {
+            if (release && root.visible && root.structures && typeof hp === "number"
+                    && typeof previous === "number" && hp < previous) {
+                fromHp = Math.max(previous, hp + (fromHp - hp) * (1 - fade))
+                release.restart()
+            } else if (release) {
+                release.stop()
+                fade = 1
+            }
+            previous = hp
+        }
+        onFadeChanged: if (bars) bars.requestPaint()
+    }
+    DamageTrace { id: baseLoss; hp: root.stats.baseHp }
+    DamageTrace { id: postLoss; hp: root.stats.outpostHp }
+
     Canvas {
         id: bars
         x: 0
@@ -80,7 +109,7 @@ Item {
         onWidthChanged: requestPaint()
         onHeightChanged: requestPaint()
 
-        function plate(top, bottom, hp, maxHp, isBlue, outlineColor) {
+        function plate(top, bottom, hp, maxHp, isBlue, outlineColor, loss) {
             const ctx = getContext("2d")
             const slope = width * 2.66 / 480
             const upper = width - 1 - slope * top
@@ -99,6 +128,18 @@ Item {
             ctx.strokeStyle = outlineColor
             ctx.lineWidth = 0.7
             ctx.stroke()
+            if (loss && loss.fade < 1 && loss.fromHp > hp) {
+                const fraction = 1 - Math.pow(loss.fade, 2)
+                const end = Math.min(1, ratio + (loss.fromHp - hp) / maxHp * fraction)
+                ctx.beginPath()
+                ctx.moveTo(1 + (upper - 1) * ratio, y1)
+                ctx.lineTo(1 + (upper - 1) * end, y1)
+                ctx.lineTo(1 + (lower - 1) * end, y2)
+                ctx.lineTo(1 + (lower - 1) * ratio, y2)
+                ctx.closePath()
+                ctx.fillStyle = Qt.alpha("#ffd998", .78 * fraction)
+                ctx.fill()
+            }
             if (!ratio)
                 return
             const gradient = ctx.createLinearGradient(0, y1, 0, y2)
@@ -126,7 +167,7 @@ Item {
             ctx.save()
             ctx.translate(root.rowShift(root.baseEntrance), 0)
             if (!root.structures) {
-                plate(2, 53, root.stats.value, root.leagueMax, root.blue, root.accent)
+                plate(2, 53, root.stats.value, root.leagueMax, root.blue, root.accent, null)
                 const n = root.stats.duel ? 10 : 12
                 for (let i = 1; i < n; ++i) {
                     ctx.beginPath()
@@ -140,11 +181,11 @@ Item {
                 ctx.restore()
                 return
             }
-            plate(4, 27, root.stats.baseHp, 10000, root.blue, root.accent)
+            plate(4, 27, root.stats.baseHp, 10000, root.blue, root.accent, baseLoss)
             ctx.restore()
             ctx.translate(root.rowShift(root.outpostEntrance), 0)
             plate(34, 51, root.stats.outpostHp, 1000,
-                  root.controller === undefined ? root.blue : !root.controller, root.outpostAccent)
+                  root.controller === undefined ? root.blue : !root.controller, root.outpostAccent, postLoss)
             ctx.restore()
         }
         Connections {

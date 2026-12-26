@@ -40,7 +40,7 @@ Item {
         target: entry
         property: "phase"
         to: 1
-        duration: 1040
+        duration: 1480
         onFinished: entry.finished()
     }
     Item {
@@ -97,7 +97,7 @@ Item {
                     ctx.lineTo(span * .82, 39)
                     ctx.stroke()
                     for (let i = 0; i < 6; ++i) {
-                        const x = span * .71 + i * 13
+                        const x = span * .71 + i * 13 + 9 * Math.sin(6 * t - i * .45)
                         ctx.globalAlpha = (.92 - i * .14) * reach
                         ctx.strokeStyle = t > .45 ? "#ffe3a4" : entry.team
                         ctx.lineWidth = 5
@@ -106,6 +106,20 @@ Item {
                         ctx.lineTo(x, 0)
                         ctx.lineTo(x - 14, 18)
                         ctx.stroke()
+                    }
+                    ctx.lineWidth = 1.5
+                    for (let j = 0; j < 27; ++j) {
+                        const xi = 18 + j * 13
+                        if (xi > span * .92) break
+                        const glow = Math.max(0, 1 - Math.abs(xi - (t * 620 - 60)) / 74)
+                        ctx.globalAlpha = .3 + glow * .7
+                        ctx.strokeStyle = glow > .65 ? "#fff4dc" : entry.team
+                        for (const dir of [-1, 1]) {
+                            ctx.beginPath()
+                            ctx.moveTo(xi, dir * 66)
+                            ctx.lineTo(xi, dir * (69 + (j % 4 === 0 ? 4 : 0) + 6 * glow))
+                            ctx.stroke()
+                        }
                     }
                     ctx.restore()
                 }

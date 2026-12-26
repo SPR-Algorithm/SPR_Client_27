@@ -2,6 +2,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Fusion as Fusion
+import "Tactical" as Tactical
 
 Fusion.Button {
     id: button
@@ -36,6 +37,11 @@ Fusion.Button {
             : button.tab || button.primary ? "transparent" : "#4b6476"
         radius: button.tab ? 0 : 3
         Behavior on color { ColorAnimation { duration: 100 } }
+        Tactical.SignalRail {
+            active: button.enabled && (button.hovered || button.visualFocus)
+            accent: button.primary ? "#102533" : button.accent
+            duration: 245
+        }
         Rectangle {
             visible: button.tab && button.selected
             anchors.bottom: parent.bottom

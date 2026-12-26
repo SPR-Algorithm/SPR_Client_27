@@ -288,6 +288,7 @@ set(SOURCES
     src/ui/InputHotkeyPolicy.cpp
     src/ui/PopupOverlayPolicy.cpp
     src/ui/MainWindow.cpp
+    src/ui/MatchAudio.cpp
     src/widgets/HealthBarWidget.cpp
     src/widgets/RobotStatusPanel.cpp
     src/widgets/CrosshairWidget.cpp
@@ -349,6 +350,7 @@ set(HEADERS
     src/ui/PopupOverlayPolicy.h
     src/ui/MainWindow.h
     src/ui/LocalAudio.h
+    src/ui/MatchAudio.h
     src/widgets/HealthBarWidget.h
     src/widgets/RobotStatusPanel.h
     src/widgets/CrosshairWidget.h

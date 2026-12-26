@@ -49,6 +49,7 @@
 
 // --- 项目头文件 ---
 #include "LocalAudio.h"
+#include "MatchAudio.h"
 #include "../config/ConfigManager.h"
 #include "../core/GameData.h"
 #include "../core/GameConstants.h"
@@ -647,7 +648,16 @@ MainWindow::~MainWindow() {
   resetKeyboardMouseControlState(true);
 }
 
+bool MainWindow::startOpeningMusic() {
+  if (!m_matchAudio || !m_matchAudio->hasOpeningMusic())
+    return false;
+  m_matchAudio->start();
+  return true;
+}
+
 void MainWindow::showAfterStartup() {
+  if (m_matchAudio)
+    m_matchAudio->start();
   if (m_tacticalMode && !m_tacticalLargeMapMode && m_qmlTacticalPage) {
     if (auto *page = m_qmlTacticalPage->rootObject()) {
       QMetaObject::invokeMethod(page, "playStartupEntrance");
@@ -1182,7 +1192,7 @@ void MainWindow::setupConnections() {
             if (m_battleMessage) {
               m_battleMessage->showBaseUnderAttack(isRedTeam);
             }
-            if (m_gameData &&
+            if (m_gameData && (!m_matchAudio || !m_matchAudio->hasLine("base-attack")) &&
                 RM::isGunnerOperator(m_gameData->currentRobotId())) {
               playSecondarySound(
                   QStringLiteral("resources/sounds/basedrop.mov")); // 待替换资源
@@ -1210,7 +1220,7 @@ void MainWindow::setupConnections() {
           });
   connect(m_gameData, &GameData::allyBaseHealthDropAlertTriggered, this,
           [this]() {
-            if (m_gameData &&
+            if (m_gameData && (!m_matchAudio || !m_matchAudio->hasLine("base-attack")) &&
                 RM::isGunnerOperator(m_gameData->currentRobotId())) {
               playSecondarySound(QStringLiteral("resources/sounds/basedrop.mov"));
             }
@@ -3188,8 +3198,6 @@ void MainWindow::onGameStateUpdated() {
   }
   const bool enteredCountdown = (m_lastGameStage != GameStage::COUNTDOWN &&
                                  stage == GameStage::COUNTDOWN);
-  const bool enteredBattle = (m_lastGameStage != GameStage::BATTLE &&
-                              stage == GameStage::BATTLE);
   const bool enteredSettlement = (m_lastGameStage != GameStage::SETTLEMENT &&
                                   stage == GameStage::SETTLEMENT);
   const bool scoreChangedForUi =
@@ -3225,37 +3233,7 @@ void MainWindow::onGameStateUpdated() {
     playSecondarySound(QString::fromUtf8("resources/sounds/3-1比赛开始.mp3"));
   }
 
-  if (enteredBattle && m_bgmPlayer) {
-    // 比赛 BGM 属于可选资源，默认源码包不携带历史音频。
-    playBackgroundMusic("resources/sounds/gameBg.mp3");
-  }
-
   updateRunePanelVisibility();
-
-  if (enteredSettlement && m_bgmPlayer) {
-    // 进入结算：如果双方基地血量均大于0 且 比赛时间不为0，视为比赛异常终止，播放异常终止音效
-    bool bothBasesAlive = (m_gameData->redBaseHealth() > 0) && (m_gameData->blueBaseHealth() > 0);
-    bool timeNotZero = (m_gameData->getGameTime() != 0);
-    if (bothBasesAlive && timeNotZero) {
-      qDebug() << "[MainWindow] Abnormal termination detected.";
-      // 异常终止和正常结算暂沿用同一个可选提示文件。
-      playBackgroundMusic("resources/sounds/20game_finish.mp3");
-    } else {
-      // 播放结算音效，一次性，不循环
-      playBackgroundMusic("resources/sounds/20game_finish.mp3");
-    }
-  }
-
-  // 准备和自检阶段只在可选语音包存在时播放背景音。
-  if (m_bgmPlayer) {
-    if (stage == GameStage::PREPARATION || stage == GameStage::SELF_CHECK) {
-      const QString currentSource =
-          m_bgmPlayer->source().toString(QUrl::FullyDecoded);
-      if (!currentSource.contains("min3bgm.mp3")) {
-        playBackgroundMusic("resources/sounds/min3bgm.mp3");
-      }
-    }
-  }
 
   m_redScore = gameState.redScore;
   m_blueScore = gameState.blueScore;
@@ -3304,7 +3282,7 @@ void MainWindow::onGameStateUpdated() {
     }
 
     // 填充当前数据
-    m_gameResultWidget->setPlayVictoryOnShow(true);
+    m_gameResultWidget->setPlayVictoryOnShow(m_matchAudio && !m_matchAudio->hasLine("victory"));
     m_gameResultWidget->setGameData(
       m_gameData->redRoundScoreDelta(), m_gameData->blueRoundScoreDelta(),
       m_gameData->currentRound(), m_gameData->getFormattedStageElapsedTime());
@@ -3408,7 +3386,7 @@ void MainWindow::onGameStateUpdated() {
       result = GameResultWidget::BlueWin;
     }
 
-    m_gameResultWidget->setPlayVictoryOnShow(true);
+    m_gameResultWidget->setPlayVictoryOnShow(m_matchAudio && !m_matchAudio->hasLine("victory"));
     m_gameResultWidget->setGameData(
         m_gameData->redRoundScoreDelta(), m_gameData->blueRoundScoreDelta(),
         m_gameData->currentRound(), m_gameData->getFormattedStageElapsedTime());
@@ -3427,15 +3405,6 @@ void MainWindow::onGameStateUpdated() {
   checkDartHitViewSwitch();
 
   m_lastGameStage = stage;
-
-  // 音频暂停/恢复处理：直接根据 GameData::is_paused() 设置播放状态
-  if (m_gameData && m_bgmPlayer) {
-    if (m_gameData->is_paused()) {
-      m_bgmPlayer->pause();
-    } else {
-      m_bgmPlayer->play();
-    }
-  }
 
   // 离开比赛阶段时重置 5s 播放触发标记
   if (stage != GameStage::BATTLE) {
@@ -3512,7 +3481,7 @@ void MainWindow::onGameResultReceived(quint8 winner) {
   }
 
   // 填充比分与时间（显示回合持续时间，来自 GameStatus.stage_elapsed_sec）
-  m_gameResultWidget->setPlayVictoryOnShow(true);
+  m_gameResultWidget->setPlayVictoryOnShow(m_matchAudio && !m_matchAudio->hasLine("victory"));
   m_gameResultWidget->setGameData(
     m_gameData->redRoundScoreDelta(), m_gameData->blueRoundScoreDelta(),
     m_gameData->currentRound(), m_gameData->getFormattedStageElapsedTime());
@@ -6202,6 +6171,7 @@ void MainWindow::setupKeyPanels() {
     if (root) {
       connect(root, SIGNAL(interfaceCue(QString)), this, SLOT(playCue(QString)));
       connect(root, SIGNAL(interfaceAudioChanged(bool)), this, SLOT(setConsoleAudioEnabled(bool)));
+      connect(root, SIGNAL(seatPreview(QString)), this, SLOT(previewSeat(QString)));
       connect(root, SIGNAL(matchProfileRequested(int)), this,
               SLOT(onMatchProfileRequested(int)));
       connect(root, SIGNAL(loginRequested(QString)), this,
@@ -6237,6 +6207,8 @@ void MainWindow::setupKeyPanels() {
 
 void MainWindow::setConsoleAudioEnabled(bool enabled) {
   m_consoleAudioEnabled = enabled;
+  if (m_matchAudio)
+    m_matchAudio->setPreviewEnabled(enabled);
   m_entranceAudioActive = false;
   m_cueClock.invalidate();
   if (!enabled) {
@@ -6245,6 +6217,11 @@ void MainWindow::setConsoleAudioEnabled(bool enabled) {
   } else {
     playCue("select");
   }
+}
+
+void MainWindow::previewSeat(const QString &seat) {
+  if (m_matchAudio && m_consoleAudioEnabled)
+    m_matchAudio->previewSeat(seat);
 }
 
 void MainWindow::playCue(const QString &name) {
@@ -6265,7 +6242,7 @@ void MainWindow::playCue(const QString &name) {
           sound->stop();
     }
     // E.g. one login also closes P and changes the active view.
-    if (navigation && (m_secondarySoundPlaying ||
+    if (navigation && ((m_matchAudio && m_matchAudio->speaking()) ||
         (m_cueClock.isValid() && m_cueClock.elapsed() < (name == "select" ? 50 : 110))))
       return;
     m_cueClock.start();
@@ -6314,248 +6291,13 @@ void MainWindow::setupAudio() {
     });
   }
 
-  qDebug() << "MainWindow: initializing audio outputs and players";
-  m_audioOutput = new QAudioOutput(this);
-  m_bgmPlayer = new QMediaPlayer(this);
-  m_bgmPlayer->setAudioOutput(m_audioOutput);
-  m_audioOutput->setVolume(0.8);
-  qDebug() << "MainWindow: BGM player and audio output created; volume=" << m_audioOutput->volume();
-
-  // 并列音效播放器（用于在不打断 BGM 的情况下播放短音效）
-  m_secondaryOutput = new QAudioOutput(this);
-  m_secondaryPlayer = new QMediaPlayer(this);
-  m_secondaryPlayer->setAudioOutput(m_secondaryOutput);
-  m_secondaryOutput->setVolume(m_effectVolume);
-  qDebug() << "MainWindow: Secondary player created; volume=" << m_secondaryOutput->volume();
-
-  // 预热 secondaryPlayer 的音频管线（AVFoundation 首次播放有 1-3s 冷启动延迟）
-  m_secondaryWarmingUp = true;
-  m_secondaryOutput->setVolume(0.0);
-  const QString warmupPath = QCoreApplication::applicationDirPath()
-      + QStringLiteral("/resources/sounds/basedrop.mov");
-  if (QFile::exists(warmupPath)) {
-    m_secondaryPlayer->setSource(QUrl::fromLocalFile(warmupPath));
-    m_secondaryPlayer->play();
-  } else {
-    qWarning() << "[AudioQueue] skip missing warmup sound"
-               << "resolvedPlayPath=" << warmupPath;
-  }
-  QTimer::singleShot(800, this, [this]() {
-    m_secondaryWarmingUp = false;
-    if (m_secondaryPlayer) {
-      m_secondaryPlayer->stop();
-    }
-    if (m_secondaryOutput) {
-      m_secondaryOutput->setVolume(m_effectVolume);
-    }
-    if (!m_secondarySoundQueue.isEmpty()) {
-      startNextQueuedSecondarySound();
-    }
-  });
-  qDebug() << "MainWindow: secondaryPlayer warmup initiated";
-
-  connect(m_secondaryPlayer, &QMediaPlayer::mediaStatusChanged, this,
-          [this](QMediaPlayer::MediaStatus status) {
-            const QString source =
-                m_secondaryPlayer
-                    ? m_secondaryPlayer->source().toString(QUrl::FullyDecoded)
-                    : QString();
-            if (source.contains(QStringLiteral("rune_"))) {
-              qInfo() << "[RuneVoice] audio media status"
-                      << "status=" << status << "source=" << source
-                      << "queueSize=" << m_secondarySoundQueue.size();
-              if (status == QMediaPlayer::EndOfMedia) {
-                qInfo() << "[RuneVoice] audio finished"
-                        << "source=" << source;
-              } else if (status == QMediaPlayer::InvalidMedia) {
-                qWarning() << "[RuneVoice] audio invalid media"
-                           << "source=" << source;
-              }
-            }
-            if (status != QMediaPlayer::EndOfMedia &&
-                status != QMediaPlayer::InvalidMedia) {
-              return;
-            }
-            if (!m_secondarySoundPlaying) {
-              return;
-            }
-            m_secondarySoundPlaying = false;
-            QTimer::singleShot(0, this,
-                               &MainWindow::startNextQueuedSecondarySound);
-          });
-  connect(m_secondaryPlayer, &QMediaPlayer::playbackStateChanged, this,
-          [this](QMediaPlayer::PlaybackState state) {
-            const QString source =
-                m_secondaryPlayer
-                    ? m_secondaryPlayer->source().toString(QUrl::FullyDecoded)
-                    : QString();
-            if (source.contains(QStringLiteral("rune_"))) {
-              qInfo() << "[RuneVoice] audio playback state"
-                      << "state=" << state << "source=" << source
-                      << "position=" << m_secondaryPlayer->position()
-                      << "duration=" << m_secondaryPlayer->duration();
-            }
-          });
-  connect(m_secondaryPlayer, &QMediaPlayer::errorOccurred, this,
-          [this](QMediaPlayer::Error error, const QString &errorString) {
-            const QString source =
-                m_secondaryPlayer
-                    ? m_secondaryPlayer->source().toString(QUrl::FullyDecoded)
-                    : QString();
-            qWarning() << "[AudioQueue] playback error"
-                       << "error=" << error << "message=" << errorString
-                       << "source=" << source;
-            if (source.contains(QStringLiteral("rune_"))) {
-              qWarning() << "[RuneVoice] audio error"
-                         << "error=" << error << "message=" << errorString
-                         << "source=" << source;
-            }
-            if (!m_secondarySoundPlaying) {
-              return;
-            }
-            m_secondarySoundPlaying = false;
-            m_secondaryPlayer->stop();
-            QTimer::singleShot(0, this,
-                               &MainWindow::startNextQueuedSecondarySound);
-          });
-
-  // 不在启动时强制播放 min3；min3 的播放由 onGameStateUpdated 决定。
-  connect(m_bgmPlayer, &QMediaPlayer::mediaStatusChanged, this,
-          [this](QMediaPlayer::MediaStatus status) {
-            qDebug() << "MainWindow: mediaStatusChanged->status=" << status;
-            if (status != QMediaPlayer::EndOfMedia || !m_bgmPlayer) {
-                return;
-              }
-
-              const QString currentSource =
-                  m_bgmPlayer->source().toString(QUrl::FullyDecoded);
-              qDebug() << "MainWindow: media ended for source=" << currentSource;
-
-            // 对于一次性语音（如倒计时/提示音），在结束后根据当前游戏阶段决定后续播放：
-            // - 如果当前阶段为非(未开始/倒计时/战斗/结算)，播放 min3.mp3 循环
-            // - 如果当前阶段为 BATTLE，切换到 gameBg.mp3 循环
-            // - 否则不自动播放（保持静默）
-            if (currentSource.contains("min7bgmyuyin.mp3") ||
-                currentSource.contains(QString::fromUtf8("3-1比赛开始.mp3"))) {
-              if (m_gameData) {
-                GameStage stage = m_gameData->getCurrentStage();
-                qDebug() << "MainWindow: current game stage=" << static_cast<int>(stage);
-                // 如果当前为准备或自检阶段，则播放并循环 min3
-                if (stage == GameStage::PREPARATION || stage == GameStage::SELF_CHECK) {
-                  qDebug() << "MainWindow: switching to min3bgm for PREPARATION/SELF_CHECK";
-                  playBackgroundMusic("resources/sounds/min3bgm.mp3");
-                  return;
-                }
-                // 进入比赛则切换到循环 BGM
-                if (stage == GameStage::BATTLE) {
-                  qDebug() << "MainWindow: switching to gameBg for BATTLE";
-                  playBackgroundMusic("resources/sounds/gameBg.mp3");
-                  return;
-                }
-              }
-              return;
-            }
-
-            // 其它资源：仅对常规循环 BGM 做自动循环，其它一次性语音（如结算）不循环
-            const QString curLower = currentSource.toLower();
-            if (curLower.contains("gamebg.mp3") || curLower.contains("min3bgm.mp3") || curLower.contains("min3.mp3")) {
-              qDebug() << "MainWindow: auto-looping background source=" << currentSource;
-              m_bgmPlayer->setPosition(0);
-              m_bgmPlayer->play();
-              qDebug() << "MainWindow: play() invoked for BGM";
-            }
-          });
-}
-
-void MainWindow::playBackgroundMusic(const QString &filePath) {
-  if (m_bgmPlayer) {
-    QString playPath = filePath;
-    QFileInfo fileInfo(filePath);
-
-    // 如果是相对路径，则相对于应用程序目录解析
-    if (fileInfo.isRelative()) {
-      playPath = QCoreApplication::applicationDirPath() + "/" + filePath;
-    }
-
-    // 优先尝试加载解析后的路径，如果失败则尝试原始路径（可能是URL或qrc）
-    qDebug() << "MainWindow: playBackgroundMusic requested filePath=" << filePath << " resolvedPlayPath=" << playPath;
-    bool exists = QFile::exists(playPath);
-    qDebug() << "MainWindow: resolved file exists=" << exists;
-    if (!exists) {
-      qWarning() << "[AudioQueue] skip missing background sound"
-                 << "filePath=" << filePath
-                 << "resolvedPlayPath=" << playPath;
-      return;
-    }
-    qDebug() << "MainWindow: setting BGM source to local file:" << playPath;
-    m_bgmPlayer->setSource(QUrl::fromLocalFile(playPath));
-    qDebug() << "MainWindow: invoking play() for background music";
-    m_bgmPlayer->play();
-  }
+  m_matchAudio = new MatchAudio(*m_gameData, this);
+  m_matchAudio->setPreviewEnabled(!qEnvironmentVariableIntValue("RM_DISABLE_UI_SFX"));
 }
 
 void MainWindow::playSecondarySound(const QString &filePath, int loops) {
-  if (!m_secondaryPlayer) {
-    return;
-  }
-
-  const int resolvedLoops = loops > 0 ? loops : 1;
-  m_secondarySoundQueue.enqueue(SecondarySoundRequest{filePath, resolvedLoops});
-  qDebug() << "MainWindow: queued secondary sound"
-           << "filePath=" << filePath << "loops=" << resolvedLoops
-           << "queueSize=" << m_secondarySoundQueue.size();
-
-  if (!m_secondarySoundPlaying &&
-      m_secondaryPlayer->playbackState() != QMediaPlayer::PlayingState) {
-    startNextQueuedSecondarySound();
-  }
-}
-
-void MainWindow::startNextQueuedSecondarySound() {
-  if (!m_secondaryPlayer || m_secondarySoundPlaying) {
-    return;
-  }
-
-  while (!m_secondarySoundQueue.isEmpty()) {
-    const SecondarySoundRequest request = m_secondarySoundQueue.dequeue();
-    QString playPath = request.filePath;
-    const QFileInfo fileInfo(request.filePath);
-    if (fileInfo.isRelative()) {
-      playPath =
-          QCoreApplication::applicationDirPath() + "/" + request.filePath;
-    }
-
-    const QFileInfo resolvedFileInfo(playPath);
-    if (!resolvedFileInfo.exists() || !resolvedFileInfo.isFile()) {
-      qWarning() << "[AudioQueue] skip missing secondary sound"
-                 << "filePath=" << request.filePath
-                 << "resolvedPlayPath=" << playPath
-                 << "remainingQueue=" << m_secondarySoundQueue.size();
-      if (request.filePath.contains(QStringLiteral("rune_"))) {
-        qWarning() << "[RuneVoice] skip missing audio"
-                   << "filePath=" << request.filePath
-                   << "resolvedPlayPath=" << playPath;
-      }
-      continue;
-    }
-
-    m_secondarySoundPlaying = true;
-    qDebug() << "MainWindow: play queued secondary sound"
-             << "filePath=" << request.filePath
-             << "resolvedPlayPath=" << playPath
-             << "remainingQueue=" << m_secondarySoundQueue.size();
-    if (request.filePath.contains(QStringLiteral("rune_"))) {
-      qInfo() << "[RuneVoice] audio play requested"
-              << "filePath=" << request.filePath
-              << "resolvedPlayPath=" << playPath
-              << "remainingQueue=" << m_secondarySoundQueue.size();
-    }
-    m_secondaryPlayer->setSource(QUrl::fromLocalFile(playPath));
-    m_secondaryPlayer->setLoops(request.loops);
-    m_secondaryPlayer->setPosition(0);
-    m_secondaryPlayer->play();
-    return;
-  }
+  if (m_matchAudio)
+    m_matchAudio->legacy(filePath, loops);
 }
 
 void MainWindow::playSoundFromResourceFolder(const QString &fileName) {
@@ -6599,8 +6341,7 @@ void MainWindow::playRuneVoicePrompt(int runeType, int remainingChances) {
   qInfo() << "[RuneVoice] audio enqueue"
           << "type=" << (type == RM::RuneVoiceType::Small ? "small" : "large")
           << "chances=" << remainingChances << "file=" << fileName
-          << "resolvedPath=" << resolvedPath
-          << "queueSizeBefore=" << m_secondarySoundQueue.size();
+          << "resolvedPath=" << resolvedPath;
   playSecondarySound(relativePath, 1);
 }
 
@@ -6705,9 +6446,8 @@ void MainWindow::playOutpostReviveReminder() {
 }
 
 void MainWindow::onMusicVolumeChanged(int volume) {
-  if (m_audioOutput) {
-    m_audioOutput->setVolume(volume / 100.0);
-  }
+  if (m_matchAudio)
+    m_matchAudio->setMusicVolume(qBound(0, volume, 100) / 100.f);
 }
 
 void MainWindow::onSensitivityChanged(int value) {
@@ -6718,8 +6458,8 @@ void MainWindow::onSensitivityChanged(int value) {
 void MainWindow::onSystemVolumeChanged(int volume) {
   const qreal normalized = qBound(0, volume, 100) / 100.0;
   m_effectVolume = normalized;
-  if (m_secondaryOutput && !m_secondaryWarmingUp)
-    m_secondaryOutput->setVolume(normalized);
+  if (m_matchAudio)
+    m_matchAudio->setEffectsVolume(normalized);
   for (auto *sound : std::as_const(m_consoleCues))
     sound->setVolume(normalized);
 
@@ -8496,6 +8236,7 @@ void MainWindow::onSettingsLoginRequested(const QString &robotType) {
     return;
   }
   playCue("confirm");
+  previewSeat(robotType.left(2));
   closeSettingsPanel();
   setCommandSummaryVisible(false);
   setTacticalLargeMapMode(false);

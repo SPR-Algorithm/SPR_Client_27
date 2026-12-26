@@ -58,6 +58,32 @@ Rectangle {
     color: "#47101820"
     Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: "#596774" }
 
+    property bool railActive: true
+    signal pulse()
+    onSideChanged: pulse()
+    Repeater {
+        model: 2
+        Item {
+            id: flank
+            required property int index
+            readonly property bool blue: index === 1
+            x: blue ? root.width - width - root.margin : root.margin
+            y: root.height - height
+            width: Math.max(0, (root.width - root.clockWidth) / 2 - root.margin - 12)
+            height: 7
+            SignalRail {
+                id: trail
+                Connections { target: root; function onPulse() { trail.sweep() } }
+                objectName: flank.blue ? "rightMatchRail" : "leftMatchRail"
+                accent: flank.blue ? root.blueAccent : root.redAccent
+                reverse: flank.blue
+                active: root.railActive && root.outpostEntrance >= .98
+                ambient: true
+                duration: 1860
+            }
+        }
+    }
+
     RowLayout {
         anchors.fill: parent
         anchors.leftMargin: root.margin

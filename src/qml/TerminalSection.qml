@@ -30,6 +30,7 @@ Rectangle {
             GradientStop { position: 1; color: "#1a2d3d" }
         }
         Rectangle { width: 4; height: parent.height; color: section.accent }
+        Tactical.SignalRail { accent: section.accent; delay: 90 }
         Tactical.DashboardGlyph {
             x: 16
             anchors.verticalCenter: parent.verticalCenter

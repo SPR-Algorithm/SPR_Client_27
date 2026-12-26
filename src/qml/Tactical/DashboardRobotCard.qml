@@ -105,6 +105,54 @@ Rectangle {
         color: root.invincible ? "#cf9548" : root.blue ? "#477fae" : "#b45851"
     }
 
+    // Mark a confirmed zero crossing once. Missing data or a roster swap is silent.
+    readonly property var reportedHp: robot.hp
+    property var lastHp
+    property var lastRobot
+    property real feedback: 1
+    property color feedbackTint
+    onReportedHpChanged: {
+        if (pulse && visible && robot.id !== undefined && robot.id === lastRobot
+                && typeof lastHp === "number" && typeof reportedHp === "number"
+                && ((lastHp > 0 && reportedHp === 0) || (lastHp === 0 && reportedHp > 0))) {
+            feedbackTint = reportedHp === 0 ? "#ffab79" : "#91f5d2"
+            pulse.restart()
+        }
+        lastHp = reportedHp
+        lastRobot = robot.id
+    }
+    NumberAnimation {
+        id: pulse
+        target: root; property: "feedback"
+        from: 0; to: 1
+        duration: 1440
+        easing.type: Easing.OutQuad
+    }
+    Item {
+        anchors.fill: parent
+        visible: root.feedback < 1
+        opacity: 1 - Math.pow(root.feedback, 3)
+        Rectangle {
+            anchors.fill: parent
+            color: Qt.alpha(root.feedbackTint, .12)
+            border.width: 2
+            border.color: Qt.alpha(root.feedbackTint, .84)
+        }
+        Rectangle {
+            height: parent.height * 1.7
+            anchors.verticalCenter: parent.verticalCenter
+            width: parent.width * .56
+            rotation: 19
+            x: (parent.width + 2 * width) * (root.blue ? 1 - root.feedback : root.feedback) - width * 1.5
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0; color: "transparent" }
+                GradientStop { position: .72; color: Qt.alpha(root.feedbackTint, .28) }
+                GradientStop { position: .76; color: Qt.alpha(root.feedbackTint, .82) }
+                GradientStop { position: 1; color: "transparent" }
+            }
+        }
+    }
     Item {
         id: portrait
         opacity: root.portraitOpacity

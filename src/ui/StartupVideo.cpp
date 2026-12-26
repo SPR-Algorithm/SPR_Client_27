@@ -61,7 +61,8 @@ void StartupVideo::play() {
           [this](QMediaPlayer::Error, const QString &) { finish("playback error"); });
 
   if (!qEnvironmentVariableIntValue("RM_DISABLE_AUDIO") &&
-      !qEnvironmentVariableIntValue("RM_MUTE_BOOT")) {
+      !qEnvironmentVariableIntValue("RM_MUTE_BOOT") &&
+      !m_window.startOpeningMusic()) {
     const auto track = LocalAudio::intro(LocalAudio::directory());
     if (!track.isEmpty()) {
       setIntroTrack(track);

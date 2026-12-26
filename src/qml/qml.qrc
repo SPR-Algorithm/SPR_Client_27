@@ -49,6 +49,7 @@
         <file>Tactical/CommandDashboard.qml</file>
         <file>Tactical/DashboardBackdrop.qml</file>
         <file>Tactical/DashboardGlyph.qml</file>
+        <file>Tactical/SignalRail.qml</file>
         <file>Tactical/DashboardTitleBar.qml</file>
         <file>Tactical/DashboardFormat.js</file>
         <file>Tactical/DashboardHealthWing.qml</file>

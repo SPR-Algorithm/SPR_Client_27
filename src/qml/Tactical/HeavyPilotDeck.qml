@@ -135,6 +135,12 @@ Item {
             Rectangle {
                 width: parent.width - 2
                 height: 32
+                SignalRail {
+                    active: root.active
+                    accent: root.heavy.installedAt > 0 ? root.gold : root.accent
+                    reverse: root.blue
+                    onAccentChanged: sweep()
+                }
                 x: 1
                 y: 1
                 gradient: Gradient {

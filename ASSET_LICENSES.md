@@ -48,26 +48,25 @@
 
 ## 2027 指挥屏短音
 
-`resources/sounds/console/` 中的 16 个 WAV 使用下列 14 条 [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) 音效。取自各作者在 Freesound 发布的高质量试听文件。逐条截取动作、调整音量并处理首尾，转为 48 kHz、16 位立体声 PCM。不改变音高或速度。没有使用原游戏音轨。
+`resources/sounds/console/` 中的 16 个 WAV 使用下列 13 条 [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) 音效。取自各作者在 Freesound 发布的高质量试听文件。逐条截取动作、调整音量并处理首尾，转为 48 kHz、16 位立体声 PCM。不改变音高或速度。没有使用原游戏音轨。
 
 | 客户端文件 | 来源 | 作者 |
 | --- | --- | --- |
-| `rail.wav`、`open.wav` | [Metallic Whoosh.wav](https://freesound.org/people/MissCellany/sounds/240640/) | `MissCellany` |
-| `confirm.wav` | [Electronic Lock Opening.wav](https://freesound.org/people/rbn_yng/sounds/274094/) | `rbn_yng` |
-| `online.wav` | [Sci Fi Interface](https://freesound.org/people/Jofae/sounds/367997/) | `Jofae` |
-| `dock.wav` | [Pressurized Door Opening](https://freesound.org/people/NeoSpica/sounds/425090/) | `NeoSpica` |
+| `dock.wav`、`online.wav`、`select.wav`、`confirm.wav` | [Sci-fi Menu UI Sounds](https://freesound.org/people/unfa/sounds/244266/) | `unfa` |
+| `rail.wav` | [Metallic Whoosh.wav](https://freesound.org/people/MissCellany/sounds/240640/) | `MissCellany` |
+| `open.wav` | [Sci_fi_Door.wav](https://freesound.org/people/_Creature_/sounds/642709/) | `_Creature_` |
+| `close.wav` | [door closing.mp3](https://freesound.org/people/nichols8917/sounds/339632/) | `nichols8917` |
+| `shutter.wav` | [Sci-Fi Doors-Airlock Sound Effect](https://freesound.org/people/RyanKingArt/sounds/607265/) | `RyanKingArt` |
+| `switch.wav` | [Sci Fi UI Button Sound 019.wav](https://freesound.org/people/crash_358/sounds/615543/) | `crash_358` |
+| `base.wav` | [Space Title SFX.aif](https://freesound.org/people/mattpavone/sounds/76177/) | `mattpavone` |
 | `outpost.wav` | [Bolt lock.WAV](https://freesound.org/people/DDT197/sounds/445774/) | `DDT197` |
-| `switch.wav` | [slide_big_4.wav](https://freesound.org/people/blaukreuz/sounds/459641/) | `blaukreuz` |
 | `rack3.wav` | [slide_big_2.wav](https://freesound.org/people/blaukreuz/sounds/459643/) | `blaukreuz` |
 | `rack5.wav` | [slide_big_1.wav](https://freesound.org/people/blaukreuz/sounds/459644/) | `blaukreuz` |
 | `rack1.wav` | [slide_big_5.wav](https://freesound.org/people/blaukreuz/sounds/459646/) | `blaukreuz` |
-| `select.wav` | [menu move3](https://freesound.org/people/Tissman/sounds/574592/) | `Tissman` |
-| `shutter.wav`、`close.wav` | [Sci_fi_Door.wav](https://freesound.org/people/_Creature_/sounds/642709/) | `_Creature_` |
 | `upgrade.wav` | [Sci-Fi Mechanical Door](https://freesound.org/people/CheatinSloth/sounds/739197/) | `CheatinSloth` |
-| `base.wav` | [Lab Door Open and Close Industrial Sci-Fi Games](https://freesound.org/people/kentspublicdomain/sounds/799198/) | `kentspublicdomain` |
 | `warn.wav` | [01 - Alarms & Beeps - Cannot Execute A](https://freesound.org/people/Snoops_Audio1/sounds/807650/) | `Snoops_Audio1` |
 
-片头优先使用本机单独提供的 `intro.*`，没有时播放视频自身的音轨。视频和本机音轨不随项目发行。文件位置和开关见[开场和菜单](docs/getting-started/optional-audio-pack.md#开场和菜单)。
+本机语音和音乐放在 `resources/local-audio/`，不随源码或安装包分发。路径与触发方式见[音效说明](docs/getting-started/optional-audio-pack.md#开场和菜单)。
 
 ## 新增素材登记
 

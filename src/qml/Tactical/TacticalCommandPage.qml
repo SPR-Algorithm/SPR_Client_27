@@ -180,7 +180,10 @@ Rectangle {
     function advanceEntranceAudio(elapsed: int) {
         while (root.nextBeat < root.entranceBeats.length && elapsed >= root.entranceBeats[root.nextBeat][0]) {
             const beat = root.entranceBeats[root.nextBeat++]
-            if (beat[1] && elapsed - beat[0] < 110 && root.commandDashboardActive && !root.commandSummaryMode)
+            // On the first video-to-map handoff, a slow first frame can
+            // cross 405 ms. Keep the door audible while it is still opening.
+            const windowMs = beat[1] === "shutter" ? 250 : 110
+            if (beat[1] && elapsed - beat[0] < windowMs && root.commandDashboardActive && !root.commandSummaryMode)
                 root.interfaceCue(beat[1])
         }
     }

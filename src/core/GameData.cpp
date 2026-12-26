@@ -2617,6 +2617,7 @@ void GameData::eventInfo(const robomaster::Event &data) {
       if ((isRedTeam || isBlueTeam) && okTarget) {
           if (uses2027Protocol() && m_gameState.gameProgress == GameStage::BATTLE &&
               targetId >= 1 && targetId <= 5) {
+            emit dartImpact(isRedTeam);
             auto &targets = isRedTeam ? m_dashboardRedDarts : m_dashboardBlueDarts;
             if (targets.size() < dartTotal())
               targets.append(targetId);
@@ -3016,6 +3017,8 @@ void GameData::updateGlobalUnitStatus(const robomaster::GlobalUnitStatus &data) 
       robot->lastDamageTime = QDateTime::currentDateTime();
     }
 
+    if (official2027)
+      emit globalHealthSample(robotId, globalHp);
     emit robotDataUpdated(static_cast<quint8>(robotId));
     return globalHp;
   };
@@ -3808,6 +3811,9 @@ void GameData::updateBuff(const robomaster::Buff &data) {
 
   //更新对应机器人的增益
   const bool patch = uses2027Protocol();
+  const int age = qMax(0, m_dashboardBuffTimes.value(int(robotId) * 8 + buffType,
+                                                     m_gameState.gameTime) - m_gameState.gameTime);
+  const bool inactive = int(slot->leftTimeAtSync) <= age || slot->level == 0;
   if (!patch || data.has_buff_level())
     slot->level = buffLevel;
   if (!patch || data.has_buff_max_time())
@@ -3824,6 +3830,9 @@ void GameData::updateBuff(const robomaster::Buff &data) {
   if (robotId == m_currentRobotId) {
     emit myRobotUpdated();
   }
+  if (patch && robotId == m_currentRobotId && inactive && slot->level != 0 &&
+      (data.has_buff_left_time() ? buffLeftTime > 0 : int(slot->leftTimeAtSync) > age))
+    emit buffGained(buffType, slot->level);
   emit buffPointUpdated();
   emitDataChanged();
 }
@@ -4204,6 +4213,7 @@ void GameData::processProtocolData(
             .arg(controllerRed ? "红" : "蓝", temporary ? "临时" : "完全",
                  redSite ? "R" : "B", station ? "前哨阵地" : "基地阵地");
         addSystemMessage(text, controllerRed ? "#ff998a" : "#91cfff");
+        emit territoryControlChanged(friendly);
         emit officialEventPopupRequested(eventId, text);
         emitDataChanged();
         break;
@@ -4392,8 +4402,10 @@ void GameData::processProtocolData(
             "重装战亡", "四级协作超时", "主动退出", "未检测到能量单元", "缓冲结束，强制退出"};
         bool ok = false;
         const int code = param.toInt(&ok);
-        if (ok && code >= 0 && code < results.size())
+        if (ok && code >= 0 && code < results.size()) {
+          emit assemblyOutcome(code);
           officialPopupMessage = QStringLiteral("重装 · ") + results.at(code);
+        }
         break;
       }
       case 16:

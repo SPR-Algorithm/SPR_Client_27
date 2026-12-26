@@ -36,7 +36,10 @@ Item {
     }
     function cancelArrival() { if (arrival) arrival.cancel() }
     onVisibleChanged: if (!visible) cancelArrival()
-    onSummaryChanged: if (summary) cancelArrival()
+    onSummaryChanged: {
+        if (summary) cancelArrival()
+        if (header) header.pulse()
+    }
     onProfileNameChanged: cancelArrival()
 
     HeavyPilotEntry {
@@ -53,7 +56,10 @@ Item {
 
     readonly property real liveTextOpacity: phase(1650, 1900)
     property real viewReveal: 1
-    onCameraPriorityChanged: mediaSwap.restart()
+    onCameraPriorityChanged: {
+        mediaSwap.restart()
+        if (header) header.pulse()
+    }
     NumberAnimation {
         id: mediaSwap
         target: root
@@ -104,6 +110,7 @@ Item {
         blueTeamName: root.pageRoot.blueTeamName
         compact: root.compact
         opacity: root.phase(1070, 1370)
+        railActive: root.pageRoot.cameraRefreshEnabled
         baseEntrance: root.phase(1330, 1605)
         outpostEntrance: root.phase(1610, 1900)
     }
@@ -717,6 +724,11 @@ Item {
              : hovered.hovered ? Qt.alpha(root.teamAccent, .18) : "#432b414f"
         border.color: hovered.hovered ? root.teamAccent : "#375b7586"
         Behavior on color { ColorAnimation { duration: 100 } }
+        SignalRail {
+            active: hovered.hovered
+            duration: 280
+            accent: root.teamAccent
+        }
         HoverHandler { id: hovered; cursorShape: Qt.PointingHandCursor }
         TapHandler {
             id: pressed
@@ -768,6 +780,7 @@ Item {
             width: parent.width - 2
             title: (roster.blue ? "蓝方" : "红方") + "阵容"
             icon: "squad"
+            reverseRail: roster.blue
             tint: roster.accent
             topColor: Qt.tint("#3b4651", Qt.alpha(roster.surface, .68))
             bottomColor: "#22303a"
