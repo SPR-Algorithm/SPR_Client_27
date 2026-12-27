@@ -1428,6 +1428,20 @@ void NetworkManager::processMqttMessage(const QString &topic,
                    .arg(msg.total_damage_ally()).arg(msg.total_damage_enemy());
         // 统一交给 GameData 的状态入口处理。
         m_gameData->updateGlobalUnitStatus(msg);
+        // The local training desk reads back applied state. Never send this
+        // private topic on the competition connection or relay control input.
+        if (m_hasMqttGameStatus && m_mqttManager && m_mqttManager->isConnected() &&
+            m_mqttManager->isLocalTrainingBroker() && m_gameData->uses2027Protocol()) {
+          const QJsonObject report{
+              {"stage", int(m_gameData->getCurrentStage())},
+              {"left", int(m_gameData->getGameTime())},
+              {"paused", m_gameData->is_paused()},
+              {"hp", m_gameData->currentHealth()},
+              {"red", m_gameData->redBaseHealth()},
+              {"blue", m_gameData->blueBaseHealth()}};
+          m_mqttManager->publish(QStringLiteral("SPR/Training/Report"),
+                                 QJsonDocument(report).toJson(QJsonDocument::Compact), 0, 0);
+        }
       }
   } else if (topic == "GlobalLogisticsStatus") {
     robomaster::GlobalLogisticsStatus msg;

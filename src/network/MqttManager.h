@@ -80,6 +80,7 @@ public:
    */
   bool isConnected() const;
   QString clientId() const { return m_clientId; }
+  bool isLocalTrainingBroker() const;
 
   /**
    * @brief 订阅主题

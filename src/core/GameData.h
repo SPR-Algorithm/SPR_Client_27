@@ -1392,6 +1392,9 @@ signals:
   // 己方堡垒被对方占领计时到 1s 时触发一次提示
   void allyFortressOccupationAlertTriggered();
   void heavyUpgradeConfirmed();
+  void heavyPermissionGranted();
+  void mapMarkerReceived();
+  void techLevelIncreased();
 
   // 飞镖指令请求信号
   void siloCommandRequested(int targetId, bool open, bool launchConfirm);

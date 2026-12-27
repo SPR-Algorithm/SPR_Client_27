@@ -6,8 +6,8 @@
 #include <QPixmap>
 #include <QStringList>
 #include <QMap>
-#include <QPropertyAnimation>
-#include <QGraphicsOpacityEffect>
+#include <QVariantAnimation>
+#include <QPointer>
 #include <QTimer>
 #include <QSoundEffect>
 #include <QKeyEvent>
@@ -58,7 +58,7 @@ public:
     void setGameData(int redScore, int blueScore, int round, const QString& gameTime);
     void setTeamData(const QString& redTeam, const QString& blueTeam,
                      const QString& redSchool, const QString& blueSchool);
-    void setSettlementReason(const QString &reason) { m_settlementReason = reason; }
+    void setSettlementReason(const QString &reason) { m_settlementReason = reason; update(); }
     void setDetailedStats(const QMap<QString, QVariant>& stats);
     void setRobotStats(const QMap<int, RobotStats>& redRobots, const QMap<int, RobotStats>& blueRobots);
     void setSoundVolume(qreal volume); //设置音量
@@ -76,17 +76,18 @@ protected:
 
 private:
     void setupUI();
-    void setupAnimations();
-    void drawBackground(QPainter& painter);
     void drawHeader(QPainter& painter);
     void drawStatsComparison(QPainter& painter);
-    void drawRobotLists(QPainter& painter);
     QSize scaledContentSize() const;
     void resizeToScaledContent();
     QPushButton *m_closeButton = nullptr;
 
-    // 绘制单行两队对比统计
-    void drawStatRow(QPainter& painter, int y, const QString& label, int redValue, int blueValue, int maxValue, const QString& iconPath);
+    QPointer<QWidget> m_scrim;
+    QVariantAnimation m_reveal;
+    qreal m_progress = 1;
+    QVariantMap m_detail;
+    QPixmap portrait(const QString &path);
+    void startReveal();
 
     // 结算动画资源
     void loadVictoryFrames(GameResult result);
@@ -111,10 +112,6 @@ private:
     QString m_redSchool;
     QString m_blueSchool;
 
-    // 动画对象
-    QPropertyAnimation *m_scaleAnimation;
-    QGraphicsOpacityEffect *m_opacityEffect;
-
     // 音效
     QSoundEffect* m_victorySound;
     bool m_playVictoryOnShow = true; // 默认播放，可由外部显式关闭。
@@ -132,13 +129,10 @@ private:
     int m_blueSentryHP;
     int m_redEnergyActivations;
     int m_blueEnergyActivations;
-    // 破甲次数暂未在界面展示，字段保留用于兼容旧调用。
-    int m_redArmorBreaks;
-    int m_blueArmorBreaks;
     QString m_mvpPlayer;
-    // 协议提供的队伍汇总值，在机器人明细缺失时兜底。
-    int m_protocolRedTotalDamage = 0;
-    int m_protocolBlueTotalDamage = 0;
+
+    // 入场后间歇扫光，停留阅读时不逐帧刷新。
+    QTimer m_reflectionDelay;
 
 signals:
     void closeRequested();

@@ -49,6 +49,12 @@ MqttManager::~MqttManager() { disconnect(); }
 // 连接管理
 // ============================================================================
 
+bool MqttManager::isLocalTrainingBroker() const {
+  const int port = qEnvironmentVariableIntValue("SPR_TRAINING_PORT");
+  return port > 0 && port <= 65535 &&
+         m_serverUri == QStringLiteral("tcp://127.0.0.1:%1").arg(port);
+}
+
 void MqttManager::connectToBrokerAsync(const QString &serverUri,
                                        const QString &clientId) {
 #ifdef RM_HAS_MQTT

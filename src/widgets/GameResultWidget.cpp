@@ -1,92 +1,338 @@
 #include "GameResultWidget.h"
-#include "../ui/LayoutConstants.h"
 #include "../ui/PopupOverlayPolicy.h"
-#include <QtCore/QtGlobal>
-#include <QApplication>
-#include <QScreen>
-#include <QEasingCurve>
-#include <QPainter>
-#include <QPainterPath>
-#include <QLinearGradient>
-#include <QFileInfo>
-#include <QDir>
 #include <QCoreApplication>
+#include <QDir>
+#include <QPainterPath>
 #include <QRegularExpression>
 #include <QShortcut>
 #include <algorithm>
 
-// 战报界面的统一样式
-class GameStyles {
-public:
-    static QColor redTeamColor() {
-        return QColor(255, 69, 58); // #FF453A
-    }
+namespace {
+const QColor red("#fa9083"), blue("#85c6f2"), text("#eff6fb"), muted("#acc2d0");
+const QColor line("#405767");
+constexpr auto left = Qt::AlignLeft | Qt::AlignVCenter;
+constexpr auto right = Qt::AlignRight | Qt::AlignVCenter;
+constexpr auto center = Qt::AlignCenter;
 
-    static QColor blueTeamColor() {
-        return QColor(10, 132, 255); // #0A84FF
-    }
+QColor tint(QColor color, int alpha)
+{
+    color.setAlpha(alpha);
+    return color;
+}
 
-    static QColor neutralColor() {
-        return QColor(142, 142, 147); // #8E8E93
-    }
+qreal phase(qreal value, qreal delay, qreal length)
+{
+    const qreal t = 1 - qBound(0., (value - delay) / length, 1.);
+    return 1 - t * t * t;
+}
 
-    static QColor victoryGoldColor() {
-        return QColor(255, 215, 0); // 胜利金色
-    }
+void label(QPainter &p, QRectF box, const QString &str, int size, QColor ink,
+           Qt::Alignment alignment = center, bool bold = false, bool numeric = false)
+{
+    QFont font(numeric ? "Bahnschrift" : "Microsoft YaHei UI");
+    font.setWeight(bold ? QFont::Bold : QFont::Normal);
+    font.setPixelSize(size);
+    p.setFont(font);
+    p.setPen(ink);
+    p.drawText(box, alignment | Qt::TextSingleLine,
+               p.fontMetrics().elidedText(str, Qt::ElideRight, int(box.width())));
+}
 
-    static QFont getHeaderFont() {
-        QFont font("Microsoft YaHei", 48, QFont::Bold);
-        return font;
-    }
+QString valueText(int n)
+{
+    return n < 0 ? QStringLiteral("—") : QLocale(QLocale::English).toString(n);
+}
 
-    static QFont getScoreFont() {
-        QFont font("robot", 60, QFont::Bold);
-        return font;
-    }
+constexpr qreal scoreRailY = 202;
+const QColor gold("#f2cf8e");
 
-    static QFont getTeamNameFont() {
-        QFont font("Microsoft YaHei", 16, QFont::Bold);
-        return font;
-    }
+// 延续指挥屏 16° 阵营分界。读数区只保留底色，避免分界线穿过文字。
+void reportSurface(QPainter &p)
+{
+    QLinearGradient teams(-60,211,1260,589);
+    teams.setColorAt(0, QColor("#432e36"));
+    teams.setColorAt(.21, QColor("#52363c"));
+    teams.setColorAt(.493, QColor("#30252d"));
+    teams.setColorAt(.494, QColor("#68555c"));
+    teams.setColorAt(.496, QColor("#0c131a"));
+    teams.setColorAt(.504, QColor("#0c131a"));
+    teams.setColorAt(.506, QColor("#526573"));
+    teams.setColorAt(.507, QColor("#243443"));
+    teams.setColorAt(.79, QColor("#31485e"));
+    teams.setColorAt(1, QColor("#233849"));
+    p.fillRect(0,0,1200,800,teams);
+    p.fillRect(0,0,1200,50,QColor(15,27,37,217));
+    p.fillRect(0,50,1200,1,tint(muted,80));
 
-    static QFont getSchoolNameFont() {
-        QFont font("Microsoft YaHei", 12);
-        return font;
-    }
+    QLinearGradient table(0,0,1200,0);
+    table.setColorAt(0,QColor("#272430"));
+    table.setColorAt(.38,QColor("#18242f"));
+    table.setColorAt(.62,QColor("#18242f"));
+    table.setColorAt(1,QColor("#1a3041"));
+    p.fillRect(0,220,1200,580,table);
+}
 
-    static QFont getRoundInfoFont() {
-        QFont font("Microsoft YaHei", 12, QFont::Bold);
-        return font;
+// 抽取赛场边线、基地六边形和高地轮廓，沿队名底板两侧铺开。
+void fieldMarkings(QPainter &p, QColor side)
+{
+    p.save();
+    p.setClipRect(QRectF(0,51,493,151),Qt::IntersectClip);
+    p.setBrush(Qt::NoBrush);
+    p.setPen(QPen(tint(side,42),1.2,Qt::SolidLine,Qt::FlatCap,Qt::MiterJoin));
+    p.drawPolyline(QPolygonF{{0,68},{295,68},{343,16},{450,16}});
+    p.drawPolyline(QPolygonF{{0,184},{106,184},{140,212},{327,212},{405,105},{455,105}});
+    p.drawPolyline(QPolygonF{{327,224},{414,105},{414,79},{464,26}});
+    p.translate(68,126);
+    p.drawPolygon(QPolygonF{{0,-76},{67,-38},{67,38},{0,76},{-67,38},{-67,-38}});
+    p.setPen(QPen(tint(side,27),5));
+    p.drawLine(-74,-12,-36,-12);
+    p.drawLine(-74,0,-36,0);
+    p.drawLine(-74,12,-36,12);
+    p.restore();
+}
+
+// 玻璃只有一个宽反射面。扫光不参与长度和边界的计算。
+void sheen(QPainter &p, const QRectF &r, qreal progress, int strength)
+{
+    if (progress <= 0 || progress >= 1) return;
+    const qreal x = r.left() - 130 + (r.width()+260)*progress;
+    QLinearGradient light(x-91,r.top(),x+91,r.top()+65);
+    light.setColorAt(0,QColor(241,251,255,0));
+    light.setColorAt(.42,QColor(241,251,255,strength));
+    light.setColorAt(.48,QColor(241,251,255,strength/2));
+    light.setColorAt(1,QColor(241,251,255,0));
+    p.fillRect(r,light);
+}
+
+void scoreRail(QPainter &p, int redPoints, int bluePoints, qreal fill, qreal sweep)
+{
+    constexpr qreal w = 1160, h = 18;
+    const qreal total = qreal(redPoints)+bluePoints;
+    const qreal split = total > 0 ? w*redPoints/total : w/2;
+    p.save();
+    p.translate(20,scoreRailY);
+    p.fillRect(QRectF(0,0,w,h),QColor("#101c26"));
+    for (bool cool : {false,true}) {
+        const qreal span = cool ? w-split : split;
+        if (span <= 0) continue;
+        p.save();
+        if (cool) { p.translate(w,0); p.scale(-1,1); }
+        const qreal x = span*fill;
+        const qreal slope = qMin(6.,qMin(x,w-x))*(cool ? -1 : 1);
+        const qreal gap = qMin(2.,qMin(x,w-x));
+        QPainterPath clip;
+        clip.addPolygon(QPolygonF{{0,0},{x+slope-gap,0},{x-slope-gap,h},{0,h}});
+        clip.closeSubpath();
+        p.setClipPath(clip,Qt::IntersectClip);
+        QLinearGradient paint(0,0,0,h);
+        paint.setColorAt(0,cool ? QColor("#a9dcf8") : QColor("#ffad9e"));
+        paint.setColorAt(.23,cool ? QColor("#72b6e7") : QColor("#ec8272"));
+        paint.setColorAt(1,cool ? QColor("#4279a1") : QColor("#a14a44"));
+        const QRectF rail(0,0,span+6,h);
+        p.fillRect(rail,paint);
+        sheen(p,rail,sweep,72);
+        p.restore();
     }
-};
+    p.restore();
+}
+
+enum class Symbol { Control, Damage, Base, Tower, Health, Kills, Rune };
+
+bool headline(Symbol kind) { return kind == Symbol::Control || kind == Symbol::Damage; }
+bool countable(Symbol kind) { return kind == Symbol::Rune || kind == Symbol::Kills; }
+
+// 底板沿用车辆卡片的外侧实线、斜切血条和消光玻璃。两侧使用同一量程。
+void comparison(QPainter &p, bool cool, bool primary, qreal ratio, qreal sweep)
+{
+    const auto hue = cool ? blue : red;
+    const qreal w = primary ? 474 : 255;
+    const qreal h = primary ? 62 : 19;
+    const qreal cut = primary ? 24 : 12;
+    const QRectF rect(0,0,w,h);
+    p.save();
+    if (cool) { p.translate(1200,0); p.scale(-1,1); }
+    p.translate(494-w,-h/2);
+    QPainterPath shape;
+    shape.addPolygon(QPolygonF{{0,0},{w,0},{w-cut,h},{0,h}});
+    shape.closeSubpath();
+    p.setClipPath(shape,Qt::IntersectClip);
+    p.fillRect(rect,primary ? QColor(8,19,30,119) : QColor(135,164,185,37));
+    if (ratio > 0) {
+        const qreal tip = (w-cut/2)*ratio;
+        const qreal bevel = qMin(cut/2,tip);
+        QPainterPath face;
+        face.addPolygon(QPolygonF{{0,0},{tip+bevel,0},{tip-bevel,h},{0,h}});
+        face.closeSubpath();
+        p.save();
+        p.setClipPath(face,Qt::IntersectClip);
+        QLinearGradient coat(0,0,w,h*.6);
+        if (primary) {
+            coat.setColorAt(0,cool ? QColor("#23455c") : QColor("#59333a"));
+            coat.setColorAt(.7,cool ? QColor("#375e79") : QColor("#834b4c"));
+            coat.setColorAt(1,cool ? QColor("#487d9e") : QColor("#ad5c52"));
+        } else {
+            coat.setColorAt(0,cool ? QColor("#44799f") : QColor("#ad544e"));
+            coat.setColorAt(1,cool ? QColor("#7dbce3") : QColor("#f18f7c"));
+        }
+        p.fillRect(rect,coat);
+        // 光泽沿上沿收窄，数值所在的中段不叠高光。
+        QLinearGradient glaze(0,0,0,h);
+        glaze.setColorAt(0,QColor(234,247,255,primary ? 66 : 47));
+        glaze.setColorAt(.13,QColor(234,247,255,primary ? 15 : 22));
+        glaze.setColorAt(.56,QColor(234,247,255,0));
+        glaze.setColorAt(1,QColor(6,18,28,primary ? 47 : 52));
+        p.fillRect(rect,glaze);
+        if (primary) {
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(238,249,255,16));
+            p.drawPolygon(QPolygonF{{0,0},{w*.72,0},{w*.72-cut,h},{0,h}});
+            p.setBrush(QColor(237,250,255,12));
+            p.drawPolygon(QPolygonF{{0,0},{w,0},{w,h*.15},{w*.34,h*.26},{0,h*.33}});
+            sheen(p,rect,sweep,56);
+        }
+        QLinearGradient rim(0,0,w,0);
+        rim.setColorAt(0,tint(hue,123));
+        rim.setColorAt(.62,QColor(255,253,243,197));
+        rim.setColorAt(1,tint(hue,121));
+        p.fillRect(QRectF(0,0,w,1),rim);
+        p.setPen(QPen(tint(hue.lighter(130),176),1.5));
+        p.drawLine(QPointF(tip+bevel-1,0),QPointF(tip-bevel-1,h));
+        p.restore();
+    }
+    if (primary) {
+        p.fillRect(QRectF(0,0,4,h),hue);
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(tint(hue,91),1));
+        p.drawPath(shape);
+    } else {
+        for (int i=1;i<4;++i) {
+            const qreal x = (w-cut/2)*i/4;
+            p.fillRect(QRectF(x,h-5,1,5),QColor(14,27,35,128));
+        }
+    }
+    p.restore();
+}
+
+// 亮臂按数量点亮五段；击毁刻度每五次一组，左右同时扩展。
+void tally(QPainter &p, Symbol kind, bool cool, int n, int other, qreal reveal)
+{
+    if (n < 0) return;
+    const bool rune = kind == Symbol::Rune;
+    const int high = qMax(n,other);
+    if ((rune && high > 5) || high > 50) return; // 超出格数时保留完整数字
+    const int marks = rune ? 5 : qMax(15, ((high+4)/5)*5);
+    const qreal stride = 255./(marks+(marks-1)/5);
+    const qreal height = rune ? 14 : 16;
+    const qreal edge = rune ? 6 : 0;
+    const qreal width = rune ? stride-6 : stride*.52;
+    const auto hue = cool ? blue : red;
+    p.save();
+    if (cool) { p.translate(1200,0); p.scale(-1,1); }
+    p.translate(239,-height/2);
+    p.setPen(Qt::NoPen);
+    for (int i=0;i<marks;++i) {
+        const qreal x = stride*(i+i/5);
+        const bool lit = i < qRound(n*reveal);
+        p.setBrush(lit ? hue : tint(muted,rune ? 40 : 51));
+        if (rune) {
+            p.drawPolygon(QPolygonF{{x+edge,0},{x+edge+width,0},{x+width,height},{x,height}});
+        } else {
+            const qreal pad = lit ? 0 : 3;
+            p.drawRect(QRectF(x,pad,width,height-2*pad));
+        }
+    }
+    p.restore();
+}
+
+void insignia(QPainter &p, Symbol kind, QPointF c, QColor color)
+{
+    p.save();
+    p.translate(c);
+    p.setPen(QPen(color,1.75,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+    p.setBrush(Qt::NoBrush);
+    switch (kind) {
+    case Symbol::Control:
+        p.drawEllipse(QPointF(),7.5,7.5);
+        for (int i=0;i<4;++i) {
+            p.drawLine(0,-10,0,-6);
+            p.rotate(90);
+        }
+        p.setBrush(color); p.drawEllipse(QPointF(),2.3,2.3);
+        break;
+    case Symbol::Damage:
+        p.setPen(Qt::NoPen); p.setBrush(color);
+        p.drawPolygon(QPolygonF{{2,-10},{-8,2},{-1,2},{-4,11},{8,-2},{1,-2},{6,-10}});
+        break;
+    case Symbol::Base:
+        p.drawPolygon(QPolygonF{{0,-10},{9,-5},{9,5},{0,10},{-9,5},{-9,-5}});
+        p.drawPolygon(QPolygonF{{0,-5},{4,-2},{4,2},{0,5},{-4,2},{-4,-2}});
+        break;
+    case Symbol::Tower:
+        p.drawPolygon(QPolygonF{{0,-10},{6,-2},{0,5},{-6,-2}});
+        p.drawPolyline(QPolygonF{{-9,-1},{0,10},{9,-1}});
+        p.drawLine(0,-4,0,0);
+        break;
+    case Symbol::Health:
+        p.drawPolyline(QPolygonF{{-10,0},{-5,0},{-2,-8},{2,8},{5,0},{10,0}});
+        break;
+    case Symbol::Kills:
+        for (int i : {-1,1}) {
+            p.save(); p.scale(i,1);
+            p.drawLine(-8,9,8,-8); p.drawLine(-9,3,-3,9);
+            p.drawPolyline(QPolygonF{{4,-8},{8,-8},{8,-4}});
+            p.restore();
+        }
+        break;
+    case Symbol::Rune:
+        p.drawEllipse(QPointF(),2,2);
+        for (int i=0;i<5;++i) {
+            p.drawPolygon(QPolygonF{{-1,-5},{-3,-9},{3,-9},{1,-5}});
+            p.rotate(72);
+        }
+        break;
+    }
+    p.restore();
+}
+} // namespace
 
 GameResultWidget::GameResultWidget(QWidget *parent)
     : QWidget(parent)
+    , m_frameTimer(new QTimer(this))
+    , m_currentFrameIndex(0)
+    , m_showStats(true)
     , m_result(Draw)
     , m_reason(TimeUp)
     , m_redScore(0)
     , m_blueScore(0)
     , m_round(1)
     , m_gameTime("00:00")
-    , m_scaleAnimation(nullptr)
-    , m_opacityEffect(nullptr)
-    , m_redBaseHP(2000)
-    , m_blueBaseHP(2000)
-    , m_redOutpostHP(0)
-    , m_blueOutpostHP(0)
-    , m_redSentryHP(0)
-    , m_blueSentryHP(0)
-    , m_redEnergyActivations(0)
-    , m_blueEnergyActivations(0)
-    , m_redArmorBreaks(0)
-    , m_blueArmorBreaks(0)
-    , m_frameTimer(new QTimer(this))
-    , m_currentFrameIndex(0)
-    , m_showStats(false)
     , m_victorySound(new QSoundEffect(this))
+    , m_redBaseHP(-1)
+    , m_blueBaseHP(-1)
+    , m_redOutpostHP(-1)
+    , m_blueOutpostHP(-1)
+    , m_redSentryHP(-1)
+    , m_blueSentryHP(-1)
+    , m_redEnergyActivations(-1)
+    , m_blueEnergyActivations(-1)
 {
     setupUI();
-    setupAnimations();
+    m_reflectionDelay.setSingleShot(true);
+    m_reflectionDelay.setInterval(5200);
+    connect(&m_reveal, &QVariantAnimation::finished, this, [this] {
+        if (isVisible() && m_showStats) m_reflectionDelay.start();
+    });
+    connect(&m_reflectionDelay, &QTimer::timeout, this, [this] {
+        if (!isVisible() || !m_showStats) return;
+        m_reveal.setDuration(2050);
+        m_reveal.setStartValue(1.);
+        m_reveal.setEndValue(2.);
+        m_reveal.start();
+    });
+    connect(&m_reveal, &QVariantAnimation::valueChanged, this, [this](const QVariant &v) {
+        m_progress = v.toReal();
+        update();
+    });
 
     // 结算语音属于可选资源，优先读取 Qt 资源，再回退到应用目录附近。
     QString wavPath = ":/sounds/game_finish.mp3";
@@ -109,49 +355,38 @@ GameResultWidget::GameResultWidget(QWidget *parent)
         qWarning() << "Game finish sound (WAV) not found at:" << wavPath;
     }
 
-    connect(m_frameTimer, &QTimer::timeout, this, [this]() {
-        if (m_victoryFramePaths.isEmpty()) {
-            qDebug() << "GameResultWidget frame timer fired but no frames loaded";
-            return;
+    connect(m_frameTimer, &QTimer::timeout, this, [this] {
+        if (++m_currentFrameIndex >= m_victoryFramePaths.size()) {
+            m_frameTimer->stop();
+            m_currentFramePixmap = {};
+            m_showStats = true;
+            startReveal();
+        } else {
+            m_currentFramePixmap.load(m_victoryFramePaths[m_currentFrameIndex]);
         }
-
-        m_currentFrameIndex++;
-        if (m_currentFrameIndex >= m_victoryFramePaths.size()) {
-             m_currentFrameIndex = m_victoryFramePaths.size() - 1;
-             m_frameTimer->stop();
-
-             m_showStats = true;
-             m_currentFramePixmap = QPixmap();
-
-             resizeToScaledContent();
-             if (parentWidget()) {
-                 int x = (parentWidget()->width() - width()) / 2;
-                 int y = (parentWidget()->height() - height()) / 2;
-                 move(x, y);
-             }
-
-             update();
-             return;
-        }
-
-        const QString framePath = m_victoryFramePaths[m_currentFrameIndex];
-        m_currentFramePixmap.load(framePath);
         update();
     });
 }
 
 void GameResultWidget::setupUI()
 {
-    // 窗口保持透明，由绘制逻辑负责背景和边框。
     setAttribute(Qt::WA_TranslucentBackground);
-    resize(designSize()); // 初始使用设计稿尺寸，显示时再按视口缩放。
+    resize(designSize());
     setFocusPolicy(Qt::StrongFocus);
-    m_closeButton = new QPushButton(QStringLiteral("关闭战报 (Esc)"), this);
+    if (parentWidget()) {
+        m_scrim = new QWidget(parentWidget());
+        m_scrim->setObjectName("resultBackdrop");
+        m_scrim->setStyleSheet("#resultBackdrop {background: rgba(4, 12, 19, 181);}");
+        m_scrim->hide();
+        connect(this, &QObject::destroyed, m_scrim, &QObject::deleteLater);
+    }
+    m_closeButton = new QPushButton(QStringLiteral("关闭   Esc"), this);
     m_closeButton->setObjectName(QStringLiteral("dismissResultButton"));
-    m_closeButton->setFixedSize(150, 36);
+    m_closeButton->setCursor(Qt::PointingHandCursor);
     m_closeButton->setStyleSheet(QStringLiteral(
-        "QPushButton { color: white; background: #263442; border: 1px solid #8394a5; border-radius: 5px; }"
-        "QPushButton:hover { background: #415569; }"));
+        "QPushButton {color: #dceaf2;background:rgba(20,36,49,160);border:1px solid #4b606f;}"
+        "QPushButton:hover, QPushButton:focus {background:#314b5a;border-color:#9ccde5;}"
+        "QPushButton:pressed {background:#12202b;}"));
     connect(m_closeButton, &QPushButton::clicked, this, &GameResultWidget::dismissResult);
     auto *dismissShortcut = new QShortcut(QKeySequence(Qt::Key_Escape), this);
     dismissShortcut->setContext(Qt::WidgetWithChildrenShortcut);
@@ -168,7 +403,10 @@ void GameResultWidget::dismissResult()
 void GameResultWidget::hideEvent(QHideEvent *event)
 {
     m_frameTimer->stop();
-    m_scaleAnimation->stop();
+    m_reflectionDelay.stop();
+    m_reveal.stop();
+    m_progress = 1;
+    if (m_scrim) m_scrim->hide();
     m_victorySound->stop();
     QWidget::hideEvent(event);
 }
@@ -176,35 +414,25 @@ void GameResultWidget::hideEvent(QHideEvent *event)
 void GameResultWidget::resizeEvent(QResizeEvent *event)
 {
     QWidget::resizeEvent(event);
-    if (m_closeButton) {
-        m_closeButton->move(qMax(0, width() - m_closeButton->width() - 12), 12);
-        m_closeButton->raise();
-    }
+    const qreal scale = width() / qreal(designSize().width());
+    const int w = qMax(62, qRound(92*scale)), h = qMax(18, qRound(32*scale));
+    m_closeButton->setGeometry(width() - w - qRound(20*scale),
+                               qMax(1, qRound(26*scale) - h/2), w, h);
+    QFont font("Microsoft YaHei UI");
+    font.setPixelSize(qMax(10, qRound(16*scale)));
+    m_closeButton->setFont(font);
 }
 
 void GameResultWidget::setResolutionViewport(const QSize &viewport)
 {
-    const QSize normalizedViewport =
-        (viewport.width() > 0 && viewport.height() > 0)
-            ? viewport
-            : QSize(1920, 1080);
-    if (m_resolutionViewport == normalizedViewport) {
-        return;
-    }
-
-    m_resolutionViewport = normalizedViewport;
+    m_resolutionViewport = viewport.isEmpty() ? QSize(1920, 1080) : viewport;
     resizeToScaledContent();
-    update();
+    if (m_scrim) m_scrim->setGeometry(parentWidget()->rect());
 }
 
 QSize GameResultWidget::scaledContentSize() const
 {
-    const QSize baseSize =
-        (!m_showStats && !m_currentFramePixmap.isNull())
-            ? m_currentFramePixmap.size()
-            : designSize();
-    return RM::PopupOverlayPolicy::scaledSize(baseSize,
-                                               m_resolutionViewport);
+    return RM::PopupOverlayPolicy::scaledSize(designSize(), m_resolutionViewport);
 }
 
 void GameResultWidget::resizeToScaledContent()
@@ -212,73 +440,43 @@ void GameResultWidget::resizeToScaledContent()
     resize(scaledContentSize());
 }
 
-void GameResultWidget::setupAnimations()
+void GameResultWidget::startReveal()
 {
-    // 只保留缩放动画，避免透明度动画让战报内容发灰。
-    m_scaleAnimation = new QPropertyAnimation(this, "geometry", this);
-    m_scaleAnimation->setDuration(800);
-    m_scaleAnimation->setEasingCurve(QEasingCurve::OutBack);
+    m_reflectionDelay.stop();
+    m_reveal.stop();
+    m_reveal.setDuration(1120);
+    m_reveal.setStartValue(0.);
+    m_reveal.setEndValue(1.);
+    m_progress = 0;
+    m_reveal.start();
 }
 
 void GameResultWidget::showResult(GameResult result, WinReason reason)
 {
+    const bool replay = !isVisible() || result != m_result;
     m_result = result;
     m_reason = reason;
-
-    // 重复显示结果时先停止上一轮动画。
-    if (m_scaleAnimation->state() == QAbstractAnimation::Running) {
-        m_scaleAnimation->stop();
+    if (!replay) {
+        update();
+        return;
     }
-
     m_frameTimer->stop();
-    loadVictoryFrames(result);
-
-    // 动画结束前不显示统计页。
-    m_showStats = false;
-
-    // 有动画时按首帧缩放，否则直接使用统计页尺寸。
-    if (!m_victoryFramePaths.isEmpty()) {
-        if (!m_currentFramePixmap.isNull()) {
-            resizeToScaledContent();
-        }
-    } else {
-        m_showStats = true;
-        resizeToScaledContent();
-    }
-
-    // 尺寸变化后重新居中。
-    if (parentWidget()) {
-        int x = (parentWidget()->width() - width()) / 2;
-        int y = (parentWidget()->height() - height()) / 2;
-        move(x, y);
-    }
-
+    m_reflectionDelay.stop();
+    m_reveal.stop();
+    m_currentFrameIndex = 0;
+    m_currentFramePixmap = {};
+    m_victoryFramePaths.clear();
+    // 旧赛季保留片头，2027 的裁判结果直接驱动战报入场。
+    if (!m_detail.value("modern").toBool()) loadVictoryFrames(result);
+    m_showStats = m_currentFramePixmap.isNull();
+    resizeToScaledContent();
+    if (parentWidget())
+        move((parentWidget()->width() - width()) / 2, (parentWidget()->height() - height()) / 2);
     show();
-
-    // 从中心位置放大到最终尺寸。
-    QRect startGeometry = geometry();
-    startGeometry.setSize(QSize(width() * 0.5, height() * 0.5));
-    startGeometry.moveCenter(geometry().center());
-
-    QRect endGeometry = geometry();
-
-    m_scaleAnimation->setStartValue(startGeometry);
-    m_scaleAnimation->setEndValue(endGeometry);
-    m_scaleAnimation->start();
-
-    if (!m_victoryFramePaths.isEmpty()) {
-        // 结算动画每 10 毫秒推进一帧。
-        m_frameTimer->start(10);
-    }
-
-    // 根据外部开关播放结算音效。
-    if (m_playVictoryOnShow) {
-        if (m_victorySound->source().isValid()) {
-            m_victorySound->play();
-        }
-    }
-
-    // 获取焦点后才能响应关闭和音效快捷键。
+    raise();
+    if (m_showStats) startReveal();
+    else m_frameTimer->start(10);
+    if (m_playVictoryOnShow && m_victorySound->source().isValid()) m_victorySound->play();
     setFocus();
 }
 
@@ -303,22 +501,10 @@ void GameResultWidget::setTeamData(const QString& redTeam, const QString& blueTe
 
 void GameResultWidget::setDetailedStats(const QMap<QString, QVariant>& stats)
 {
-    // 协议汇总值用于单机器人明细缺失时的兜底。
-    if (stats.contains("redTotalDamage")) {
-        bool ok = false;
-        int v = stats.value("redTotalDamage").toInt(&ok);
-        if (ok) m_protocolRedTotalDamage = v;
-    }
-    if (stats.contains("blueTotalDamage")) {
-        bool ok = false;
-        int v = stats.value("blueTotalDamage").toInt(&ok);
-        if (ok) m_protocolBlueTotalDamage = v;
-    }
-    // 其他扩展字段暂不参与当前战报绘制。
+    m_detail = stats;
     update();
 }
 
-//设置音量函数
 void GameResultWidget::setSoundVolume(qreal volume)
 {
     if (!m_victorySound) {
@@ -354,7 +540,13 @@ void GameResultWidget::setEnhancedGameStats(int redBaseHP, int blueBaseHP, int r
 void GameResultWidget::showEvent(QShowEvent *event)
 {
     QWidget::showEvent(event);
-    setFocus(); // 显示时接收快捷键。
+    if (m_scrim) {
+        m_scrim->setGeometry(parentWidget()->rect());
+        m_scrim->show();
+        m_scrim->raise();
+        raise();
+    }
+    setFocus();
 }
 
 void GameResultWidget::keyPressEvent(QKeyEvent *event)
@@ -376,111 +568,6 @@ void GameResultWidget::keyPressEvent(QKeyEvent *event)
     }
 
     QWidget::keyPressEvent(event);
-}
-
-void GameResultWidget::paintEvent(QPaintEvent *event)
-{
-    Q_UNUSED(event);
-
-    QPainter painter(this);
-    painter.setRenderHint(QPainter::Antialiasing);
-
-    if (!m_showStats) {
-        if (!m_currentFramePixmap.isNull()) {
-            painter.save();
-
-            QSize widgetSize = size();
-            QSize frameSize = m_currentFramePixmap.size();
-
-            if (frameSize.isValid()) {
-                QSize scaledSize = frameSize.scaled(widgetSize, Qt::KeepAspectRatio);
-                int x = (widgetSize.width() - scaledSize.width()) / 2;
-                int y = (widgetSize.height() - scaledSize.height()) / 2;
-                QRect targetRect(x, y, scaledSize.width(), scaledSize.height());
-
-                painter.drawPixmap(targetRect, m_currentFramePixmap);
-            }
-
-            painter.restore();
-        }
-        return;
-    }
-
-    const QSize canvasSize = designSize();
-    painter.scale(static_cast<qreal>(width()) / canvasSize.width(),
-                  static_cast<qreal>(height()) / canvasSize.height());
-
-    drawBackground(painter);
-
-    drawHeader(painter);
-    drawStatsComparison(painter);
-    drawRobotLists(painter);
-}
-
-void GameResultWidget::drawStatsComparison(QPainter& painter)
-{
-    painter.save();
-
-    // 从机器人明细计算两队汇总统计。
-    int redTotalDamage = 0;
-    int blueTotalDamage = 0;
-    int redTotalKills = 0;
-    int blueTotalKills = 0;
-    int redTotalRobotHP = 0;
-    int blueTotalRobotHP = 0;
-    int redMaxSingleDamage = 0;
-    int blueMaxSingleDamage = 0;
-
-    for (const auto& robot : m_redRobots) {
-        redTotalDamage += robot.damageDealt;
-        redTotalKills += robot.kills;
-        redTotalRobotHP += robot.currentHP;
-        if (robot.damageDealt > redMaxSingleDamage) redMaxSingleDamage = robot.damageDealt;
-    }
-
-    for (const auto& robot : m_blueRobots) {
-        blueTotalDamage += robot.damageDealt;
-        blueTotalKills += robot.kills;
-        blueTotalRobotHP += robot.currentHP;
-        if (robot.damageDealt > blueMaxSingleDamage) blueMaxSingleDamage = robot.damageDealt;
-    }
-
-    int startY = 220;
-    int rowHeight = 75;
-
-    // 统计项图标使用 qrc 路径，缺失时由 drawStatRow 绘制占位符。
-    QString defaultIcon = ":/images/message/validate_icon_hp.png";
-    QString hpIcon = ":/images/message/validate_icon_hp.png";
-    QString hurtIcon = ":/images/message/validate_icon_totalhurt.png";
-    QString killIcon = ":/images/message/validate_icon_killcount.png";
-    QString energyIcon = ":/images/message/validate_icon_rune.png";
-
-    // 2. 基地血量
-    drawStatRow(painter, startY , "基地血量", m_redBaseHP, m_blueBaseHP, 5000, hpIcon);
-
-    // 3. 前哨站血量
-    drawStatRow(painter, startY + rowHeight, "前哨站血量", m_redOutpostHP, m_blueOutpostHP, 1500, hpIcon);
-
-    // 4. 哨兵血量
-    drawStatRow(painter, startY + rowHeight * 2, "哨兵血量", m_redSentryHP, m_blueSentryHP, 600, hpIcon);
-
-    // 5. 总伤害：机器人明细合计为 0 时回退到协议汇总值。
-    int effectiveRedTotal = redTotalDamage;
-    int effectiveBlueTotal = blueTotalDamage;
-    if (effectiveRedTotal == 0 && m_protocolRedTotalDamage > 0) effectiveRedTotal = m_protocolRedTotalDamage;
-    if (effectiveBlueTotal == 0 && m_protocolBlueTotalDamage > 0) effectiveBlueTotal = m_protocolBlueTotalDamage;
-    drawStatRow(painter, startY + rowHeight * 3, "伤害总量", effectiveRedTotal, effectiveBlueTotal, qMax(effectiveRedTotal, effectiveBlueTotal), hurtIcon);
-
-    // 6. 能量机关激活次数
-    drawStatRow(painter, startY + rowHeight * 4, "能量机关", m_redEnergyActivations, m_blueEnergyActivations, 5, energyIcon);
-
-    // 7. 击杀数
-    drawStatRow(painter, startY + rowHeight * 5, "击杀数", redTotalKills, blueTotalKills, qMax(redTotalKills, blueTotalKills), killIcon);
-
-    // 8. 机器人剩余总血量
-    drawStatRow(painter, startY + rowHeight * 6, "机器人总血量", redTotalRobotHP, blueTotalRobotHP, qMax(redTotalRobotHP, blueTotalRobotHP), hpIcon);
-
-    painter.restore();
 }
 
 void GameResultWidget::loadVictoryFrames(GameResult result)
@@ -563,492 +650,230 @@ void GameResultWidget::loadVictoryFrames(GameResult result)
     }
 }
 
-void GameResultWidget::drawStatRow(QPainter& painter, int y, const QString& label, int redValue, int blueValue, int maxValue, const QString& iconPath)
+
+QPixmap GameResultWidget::portrait(const QString &path)
 {
-    int centerX = designSize().width() / 2;
-    int barMaxWidth = 180; // 为中央图标和标签预留空间。
-    int barHeight = 8;
-    int centerColumnWidth = 140;
-    int gap = 20;
-
-    // 最大值至少为 1，避免比例计算除零。
-    if (maxValue <= 0) maxValue = 1;
-
-    // 数值和标签使用不同字号。
-    QFont labelFont("Microsoft YaHei", 9);
-    QFont valueFont("Microsoft YaHei", 14, QFont::Bold);
-
-    // 第一行：两侧数值和中央图标
-    int iconSize = 30;
-    QRect iconRect(centerX - iconSize/2, y, iconSize, iconSize);
-
-    // 图标读取后放入缓存，后续帧直接复用。
-    QPixmap icon;
-    if (m_iconCache.contains(iconPath)) {
-        icon = m_iconCache[iconPath];
-    } else {
-        if (icon.load(iconPath)) {
-            m_iconCache.insert(iconPath, icon);
-        }
-    }
-
-    if (!icon.isNull()) {
-        painter.drawPixmap(iconRect, icon.scaled(iconRect.size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
-    } else {
-        // 缺少图标时绘制中性占位符。
-        painter.setBrush(Qt::NoBrush);
-        painter.setPen(QColor(200, 200, 200));
-        painter.drawRect(iconRect);
-    }
-
-    // 红方数值靠中央列左侧右对齐。
-    painter.setPen(Qt::white);
-    painter.setFont(valueFont);
-    int redValueRightX = centerX - centerColumnWidth/2 - gap;
-    QRect redValueRect(redValueRightX - 100, y, 100, iconSize);
-    painter.drawText(redValueRect, Qt::AlignRight | Qt::AlignVCenter, QString::number(redValue));
-
-    // 蓝方数值靠中央列右侧左对齐。
-    int blueValueLeftX = centerX + centerColumnWidth/2 + gap;
-    QRect blueValueRect(blueValueLeftX, y, 100, iconSize);
-    painter.drawText(blueValueRect, Qt::AlignLeft | Qt::AlignVCenter, QString::number(blueValue));
-
-    // 第二行：比例条和标签
-
-    int line2Y = y + iconSize + 5;
-    int labelHeight = 20;
-
-    // 中央标签
-    painter.setPen(QColor(200, 200, 200));
-    painter.setFont(labelFont);
-    QRect labelRect(centerX - centerColumnWidth/2, line2Y, centerColumnWidth, labelHeight);
-    painter.drawText(labelRect, Qt::AlignCenter, label);
-
-    // 红方比例条从中央向左增长。
-    int redBarWidth = (long long)redValue * barMaxWidth / maxValue;
-    int blueBarWidth = (long long)blueValue * barMaxWidth / maxValue;
-
-    // 比例限制在有效区间。
-    redBarWidth = qMin(redBarWidth, barMaxWidth);
-    blueBarWidth = qMin(blueBarWidth, barMaxWidth);
-
-    int barY = line2Y + labelHeight/2 - barHeight/2;
-
-    // 红方前景条
-    int redBarRightX = centerX - centerColumnWidth/2 - gap;
-    QRect redBarRect(redBarRightX - redBarWidth, barY, redBarWidth, barHeight);
-    painter.fillRect(redBarRect, GameStyles::redTeamColor());
-
-    // 蓝方前景条
-    int blueBarLeftX = centerX + centerColumnWidth/2 + gap;
-    QRect blueBarRect(blueBarLeftX, barY, blueBarWidth, barHeight);
-    painter.fillRect(blueBarRect, GameStyles::blueTeamColor());
-
-    // 淡色背景表示完整量程。
-    painter.fillRect(QRect(redBarRightX - barMaxWidth, barY, barMaxWidth, barHeight), QColor(255, 255, 255, 20));
-    painter.fillRect(QRect(blueBarLeftX, barY, barMaxWidth, barHeight), QColor(255, 255, 255, 20));
+    if (!m_iconCache.contains(path))
+        m_iconCache.insert(path, QPixmap(path));
+    return m_iconCache.value(path);
 }
 
-void GameResultWidget::drawRobotLists(QPainter& painter)
+void GameResultWidget::paintEvent(QPaintEvent *)
 {
-    painter.save();
-
-    int listTopY = 220;
-    int itemHeight = 85;
-    int robotIconSize = 48;
-
-    QFont idFont("Microsoft YaHei", 10, QFont::Bold);
-    QFont damageTitleFont("Microsoft YaHei", 10, QFont::Bold);
-    QFont damageValueFont("Microsoft YaHei", 14, QFont::Bold);
-
-    // 两队标题
-    painter.setPen(QColor(200, 200, 200));
-    painter.setFont(damageTitleFont);
-
-    // 以两队单机最高伤害作为比例条量程。
-    int maxDamage = 1;
-    for (const auto& robot : m_redRobots) {
-        if (robot.damageDealt > maxDamage) maxDamage = robot.damageDealt;
-    }
-    for (const auto& robot : m_blueRobots) {
-        if (robot.damageDealt > maxDamage) maxDamage = robot.damageDealt;
+    QPainter p(this);
+    p.setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing |
+                     QPainter::SmoothPixmapTransform);
+    p.scale(width() / qreal(designSize().width()), height() / qreal(designSize().height()));
+    if (!m_showStats && !m_currentFramePixmap.isNull()) {
+        const auto size = m_currentFramePixmap.size().scaled(designSize(), Qt::KeepAspectRatio);
+        p.drawPixmap((1200-size.width())/2, (800-size.height())/2,
+                     size.width(), size.height(), m_currentFramePixmap);
+        return;
     }
 
-    // 根据机器人 ID 选择图标。
-    auto getIconPath = [](bool isRed, int id) -> QString {
-        QString color = isRed ? "red" : "blue";
-        QString type = "infantry";
+    p.setClipRect(QRectF(0,0,1200,800));
+    reportSurface(p);
+    drawHeader(p);
+    drawStatsComparison(p);
+    p.fillRect(32,757,1136,1,tint(line,155));
+    label(p,{35,757,550,40},m_detail.value("modern").toBool()
+           ? QStringLiteral("击毁数按本局已接收的事件统计") : QStringLiteral("本局战报"),
+           15,muted,left);
+    label(p,{494,757,671,40},"+ 领先差值　　　　— 未上报或不适用",15,muted,right);
+    p.setBrush(Qt::NoBrush);
+    p.setPen(QPen(QColor(156,193,214,105),1));
+    p.drawRect(QRectF(.5,.5,1199,799));
+}
 
-        // 蓝方 ID 先归一化到 1—9。
-        int normalizedId = id;
-        if (id > 100) normalizedId -= 100;
+void GameResultWidget::drawHeader(QPainter &p)
+{
+    const bool won = m_result == RedWin || m_result == BlueWin;
+    const QColor accent = !won ? text : m_result == RedWin ? red : blue;
+    const QString verdict = m_result == Terminated ? QStringLiteral("比赛终止") :
+                            m_result == Draw ? QStringLiteral("平局") :
+                            m_result == RedWin ? QStringLiteral("红方获胜") : QStringLiteral("蓝方获胜");
+    const qreal entry = phase(m_progress,0,.55);
+    const qreal fill = phase(m_progress,.04,.60);
+    const qreal sweep = m_progress > 1 ? m_progress-1 : (m_progress-.21)/.74;
 
-        switch (normalizedId) {
-            case 1: type = "hero"; break;
-            case 2: type = "engineer"; break;
-            case 3: case 4: case 5: type = "infantry"; break;
-            case 6: type = "drone"; break;
-            case 7: type = "sentry"; break;
-            case 9: type = "sentry"; break; // 雷达暂用哨兵图标兜底。
+    p.save();
+    // 与指挥屏战场事件共用的纸页图形。
+    p.setPen(QPen(muted,1.6));
+    p.setBrush(Qt::NoBrush);
+    p.drawRect(QRectF(25,15,16,20));
+    for (int i=0;i<3;++i) p.drawLine(29,20+5*i,i==2 ? 34 : 37,20+5*i);
+    label(p,{53,0,106,50},"本局战报",20,text,left,true);
+    p.fillRect(151,16,1,18,tint(muted,126));
+    const auto mode = m_detail.value("mode").toString();
+    const auto round = QStringLiteral("第 %1 局").arg(m_round);
+    label(p,{170,0,612,50},mode.isEmpty() ? round : mode+"   ·   "+round,17,muted,left);
+    label(p,{904,0,76,50},"用时",16,muted,right);
+    label(p,{992,1,86,50},m_gameTime,21,text,left,true,true);
+
+    for (bool b : {false,true}) {
+        const auto side = b ? blue : red;
+        const auto alignment = b ? right : left;
+        const auto team = b ? m_blueTeam : m_redTeam;
+        const auto school = b ? m_blueSchool : m_redSchool;
+        const auto title = school.isEmpty() || team.startsWith(school) ? team : school+" "+team;
+        const bool ours = m_detail.contains("ownBlue") && m_detail.value("ownBlue").toBool() == b;
+        p.save();
+        p.setOpacity(entry);
+        p.translate((b ? 1 : -1)*46*(1-entry),0);
+        p.save();
+        if (b) { p.translate(1200,0); p.scale(-1,1); }
+        fieldMarkings(p,side);
+        p.restore();
+        p.drawPixmap(b ? 1100 : 36,94,64,64,portrait(b ? ":/images/top_mid/blue_team_logo.png"
+                                                      : ":/images/top_mid/red_team_logo.png"));
+        const auto name = title.isEmpty() ? QStringLiteral("队名未上报") : title;
+        const qreal x = b ? 755 : 116;
+        label(p,{x,88,329,28},(b ? QStringLiteral("蓝方") : QStringLiteral("红方")) +
+              (ours ? QStringLiteral("  ·  我方") : QString()),18,side,alignment,true);
+        label(p,{x,118,329,48},name,name.size()>16 ? 21 : 26,text,alignment,true);
+        p.restore();
+    }
+
+    // 总比分和本局判定分行显示，单局胜负不由总比分推算。
+    const QPolygonF plate{{469,51},{731,51},{765,174},{734,202},
+                          {466,202},{435,174}};
+    QLinearGradient face(0,51,0,202);
+    face.setColorAt(0,QColor("#26343d"));
+    face.setColorAt(.65,QColor("#15232c"));
+    face.setColorAt(1,QColor("#14212b"));
+    p.setPen(Qt::NoPen);
+    p.setBrush(face);
+    p.drawPolygon(plate);
+    p.setOpacity(fill);
+    label(p,{500,56,200,30},"总比分",16,muted,center);
+    p.save();
+    p.translate(0,7*(1-fill));
+    for (bool b : {false,true}) {
+        const auto n = QString::number(b ? m_blueScore : m_redScore);
+        label(p,{b ? 615. : 497.,78,88,82},n,n.size() > 1 ? 62 : 80,
+              b ? blue : red,center,true,true);
+    }
+    p.fillRect(597,107,6,6,muted);
+    p.fillRect(597,125,6,6,muted);
+    p.restore();
+    QString reason = m_settlementReason;
+    if (reason.isEmpty()) {
+        switch (m_reason) {
+        case BaseDestroyed: reason = QStringLiteral("基地被摧毁"); break;
+        case Surrender: reason = QStringLiteral("对方认输"); break;
+        case RefereeTerminated: reason = QStringLiteral("裁判终止"); break;
+        case TimeUp: break;
         }
-        return QString(":/images/robots/%1_%2.png").arg(color, type);
+    }
+    if (reason == "平局" || reason.isEmpty())
+        reason = m_result == Draw ? QStringLiteral("双方战平") : QStringLiteral("本局结束");
+    else if (reason == "控制度") reason = QStringLiteral("控制度判定");
+    else if (reason == "全队总攻击伤害") reason = QStringLiteral("累计伤害判定");
+    else if (reason == "全队机器人总剩余血量") reason = QStringLiteral("剩余血量判定");
+    else if (reason == "主裁判手动判定胜负") reason = QStringLiteral("主裁判判定");
+    p.setOpacity(phase(m_progress,.15,.32));
+    if (won && !reason.isEmpty()) {
+        label(p,{461,156,132,37},verdict,21,accent,right,true);
+        p.fillRect(606,167,1,16,tint(muted,112));
+        label(p,{619,156,129,37},reason,17,QColor("#d0dde5"),left);
+    } else {
+        label(p,{469,156,262,37},verdict,21,text,center,true);
+    }
+    p.restore();
+    scoreRail(p,m_redScore,m_blueScore,fill,sweep);
+}
+
+void GameResultWidget::drawStatsComparison(QPainter &p)
+{
+    struct Metric { Symbol icon; QString title; int red; int blue; bool decisive = false; };
+    QList<Metric> metrics;
+    const bool modern = m_detail.value("modern").toBool();
+    const bool bases = m_detail.value("bases", true).toBool();
+    auto pair = [&](Symbol icon, const QString &name, const QString &field, const QString &reason) {
+        metrics.append({icon,name,m_detail.value("red" + field,-1).toInt(),
+                        m_detail.value("blue" + field,-1).toInt(),m_settlementReason == reason});
     };
+    auto totals = [](const auto &robots, int RobotStats::*field) {
+        int n = 0;
+        for (const auto &r : robots) n += qMax(0,r.*field);
+        return robots.isEmpty() ? -1 : n;
+    };
+    if (m_detail.value("control").toBool())
+        pair(Symbol::Control,"控制度","Control","控制度");
+    if (modern) {
+        pair(Symbol::Damage,"累计伤害","Damage","全队总攻击伤害");
+    } else {
+        metrics.append({Symbol::Damage,"累计伤害",
+            m_detail.value("redTotalDamage",totals(m_redRobots,&RobotStats::damageDealt)).toInt(),
+            m_detail.value("blueTotalDamage",totals(m_blueRobots,&RobotStats::damageDealt)).toInt()});
+    }
+    if (bases) {
+        metrics.append({Symbol::Base,"基地血量",m_redBaseHP,m_blueBaseHP,m_settlementReason == "基地被摧毁"});
+        metrics.append({Symbol::Tower,"前哨站血量",m_redOutpostHP,m_blueOutpostHP});
+    }
+    if (modern) {
+        pair(Symbol::Health,"全队剩余血量","Health","全队机器人总剩余血量");
+        metrics.append({Symbol::Kills,"击毁数",m_detail.value("redKills",-1).toInt(),
+                        m_detail.value("blueKills",-1).toInt()});
+    } else {
+        metrics.append({Symbol::Health,"全队剩余血量",totals(m_redRobots,&RobotStats::currentHP),
+                        totals(m_blueRobots,&RobotStats::currentHP)});
+        metrics.append({Symbol::Kills,"击毁数",totals(m_redRobots,&RobotStats::kills),
+                        totals(m_blueRobots,&RobotStats::kills)});
+    }
+    if (bases) metrics.append({Symbol::Rune,"机关亮臂数",m_redEnergyActivations,m_blueEnergyActivations});
 
-    // 红方位于左侧。
-    int leftX = 40;
-    painter.drawText(QRect(leftX, listTopY - 35, 150, 30), Qt::AlignLeft | Qt::AlignVCenter, "单兵伤害量");
-
-    int currentY = listTopY;
-
-    for (auto it = m_redRobots.begin(); it != m_redRobots.end(); ++it) {
-        int id = it.key();
-        const RobotStats& robot = it.value();
-
-        // 1. 机器人图标
-        int iconY = currentY + 20;
-        QRect iconRect(leftX, iconY, robotIconSize, robotIconSize);
-
-        // 加载并绘制图标。
-        QString iconPath = getIconPath(true, id);
-        QPixmap icon;
-        if (m_iconCache.contains(iconPath)) {
-            icon = m_iconCache[iconPath];
-        } else {
-            if (icon.load(iconPath)) {
-                m_iconCache.insert(iconPath, icon);
+    // 战果、存量、计数三个层级。赛制不含的项目不占位。
+    auto units = [](Symbol kind) { return headline(kind) ? 84 : countable(kind) ? 58 : 68; };
+    int total = 0;
+    for (const auto &m : metrics) total += units(m.icon);
+    const qreal scale = 488./total;
+    qreal y = 242;
+    int index = 0;
+    for (const auto &m : metrics) {
+        const bool primary = headline(m.icon);
+        const bool count = countable(m.icon);
+        const qreal step = units(m.icon)*scale;
+        if (index && (primary != headline(metrics[index-1].icon) ||
+                      count != countable(metrics[index-1].icon))) {
+            p.fillRect(QRectF(21,y+4,1158,1),tint(muted,58));
+            y += 8;
+        }
+        const qreal reveal = phase(m_progress,.12+.047*index,.48);
+        const qreal sweep = m_progress > 1 ? (m_progress-1-index*.06)/.92
+                                           : (m_progress-.33-.06*index)/.59;
+        p.save();
+        p.translate(0,y+step/2+(1-reveal)*7);
+        p.setOpacity(reveal);
+        for (bool b : {false,true}) {
+            const int n = b ? m.blue : m.red;
+            const int other = b ? m.red : m.blue;
+            const auto align = b ? right : left;
+            const auto side = b ? blue : red;
+            if (count) {
+                tally(p,m.icon,b,n,other,reveal);
+            } else {
+                const qreal ratio = n > 0 && other >= 0 ? qreal(n)/qMax(n,other) : 0;
+                comparison(p,b,primary,ratio*reveal,sweep);
+            }
+            const auto value = valueText(n);
+            const int px = value.size()>7 ? 17 : value.size()>5 ? 24 : primary ? 36 : 29;
+            const QRectF box(b ? 1048. : 40.,-26,112,52);
+            label(p,box,value,px,n<0 ? muted : text,align,true,true);
+            if (n > other && other >= 0) {
+                const auto delta = "+" + valueText(n-other);
+                const QRectF diff(b ? 971. : 154.,-20,75,40);
+                label(p,diff,delta,delta.size()>7 ? 13 : 18,
+                      primary ? side.lighter(127) : side,align,true,true);
             }
         }
-
-        if (!icon.isNull()) {
-            painter.drawPixmap(iconRect, icon.scaled(iconRect.size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
-        } else {
-            // 素材缺失时显示轮廓占位符。
-            painter.setBrush(Qt::NoBrush);
-            painter.setPen(QPen(GameStyles::redTeamColor(), 2));
-            painter.drawEllipse(iconRect);
-        }
-
-        // 图标右下角的 ID 徽章
-        QRect idRect(iconRect.right() - 15, iconRect.bottom() - 15, 18, 18);
-        painter.setBrush(Qt::black);
-        painter.setPen(Qt::NoPen);
-        painter.drawEllipse(idRect);
-        painter.setPen(Qt::white);
-        painter.setFont(idFont);
-        painter.drawText(idRect, Qt::AlignCenter, QString::number(id));
-
-        // 2. 伤害数值和比例条
-        int contentLeftX = iconRect.right() + 15;
-        int barMaxWidth = 160;
-
-        // 比例条上方显示伤害值。
-        painter.setPen(Qt::white);
-        painter.setFont(damageValueFont);
-        QRect damageTextRect(contentLeftX, currentY + 10, barMaxWidth, 25);
-        painter.drawText(damageTextRect, Qt::AlignLeft | Qt::AlignVCenter, QString::number(robot.damageDealt));
-
-        // 伤害比例条
-        int barHeight = 8;
-        int barY = currentY + 45;
-
-        // 背景条
-        painter.fillRect(contentLeftX, barY, barMaxWidth, barHeight, QColor(255, 255, 255, 30));
-
-        // 前景条
-        if (maxDamage > 0) {
-            int fillWidth = (long long)robot.damageDealt * barMaxWidth / maxDamage;
-            // 渐变突出高伤害端。
-            QLinearGradient gradient(contentLeftX, barY, contentLeftX + fillWidth, barY);
-            gradient.setColorAt(0, QColor(255, 69, 58, 150));
-            gradient.setColorAt(1, QColor(255, 69, 58));
-            painter.fillRect(contentLeftX, barY, fillWidth, barHeight, QBrush(gradient));
-
-            // 末端亮条增强辨识度。
-            if (fillWidth > 0)
-                painter.fillRect(contentLeftX + fillWidth - 2, barY, 2, barHeight, Qt::white);
-        }
-
-        currentY += itemHeight;
+        const qreal cy = m.decisive ? -11 : 0;
+        const auto ink = m.decisive ? gold : text;
+        insignia(p,m.icon,{531,cy},m.decisive ? gold : muted);
+        label(p,{555,cy-18,145,36},m.title,primary ? 21 : 19,ink,left,primary||m.decisive);
+        if (m.decisive) label(p,{555,4,145,24},"判胜依据",14,gold,left);
+        p.restore();
+        y+=step;
+        ++index;
     }
-
-    // 蓝方位于右侧。
-    painter.setPen(QColor(200, 200, 200));
-    painter.setFont(damageTitleFont);
-    painter.drawText(QRect(designSize().width() - 40 - 150, listTopY - 35, 150, 30), Qt::AlignRight | Qt::AlignVCenter, "单兵伤害量");
-
-    currentY = listTopY;
-
-    for (auto it = m_blueRobots.begin(); it != m_blueRobots.end(); ++it) {
-        int id = it.key();
-        const RobotStats& robot = it.value();
-
-        // 图标靠右排列。
-        int iconX = designSize().width() - 40 - robotIconSize;
-        int iconY = currentY + 20;
-        QRect iconRect(iconX, iconY, robotIconSize, robotIconSize);
-
-        // 加载并绘制图标。
-        QString iconPath = getIconPath(false, id);
-        QPixmap icon;
-        if (m_iconCache.contains(iconPath)) {
-            icon = m_iconCache[iconPath];
-        } else {
-            if (icon.load(iconPath)) {
-                m_iconCache.insert(iconPath, icon);
-            }
-        }
-
-        if (!icon.isNull()) {
-            painter.drawPixmap(iconRect, icon.scaled(iconRect.size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
-        } else {
-            painter.setBrush(Qt::NoBrush);
-            painter.setPen(QPen(GameStyles::blueTeamColor(), 2));
-            painter.drawEllipse(iconRect);
-        }
-
-        // 蓝方徽章放在图标左下角，与红方镜像。
-        QRect idRect(iconRect.left() - 3, iconRect.bottom() - 15, 18, 18);
-        painter.setBrush(Qt::black);
-        painter.setPen(Qt::NoPen);
-        painter.drawEllipse(idRect);
-        painter.setPen(Qt::white);
-        painter.setFont(idFont);
-        int displayId = (id > 100) ? (id - 100) : id;
-        painter.drawText(idRect, Qt::AlignCenter, QString::number(displayId));
-
-        // 2. 图标左侧的伤害数值和比例条
-        int contentRightX = iconRect.left() - 15;
-        int barMaxWidth = 160;
-
-        // 数值在比例条上方右对齐。
-        painter.setPen(Qt::white);
-        painter.setFont(damageValueFont);
-        QRect damageTextRect(contentRightX - barMaxWidth, currentY + 10, barMaxWidth, 25);
-        painter.drawText(damageTextRect, Qt::AlignRight | Qt::AlignVCenter, QString::number(robot.damageDealt));
-
-        // 比例条从右向左增长。
-        int barHeight = 8;
-        int barY = currentY + 45;
-
-        // 背景条
-        painter.fillRect(contentRightX - barMaxWidth, barY, barMaxWidth, barHeight, QColor(255, 255, 255, 30));
-
-        // 前景条
-        if (maxDamage > 0) {
-            int fillWidth = (long long)robot.damageDealt * barMaxWidth / maxDamage;
-            int barStartX = contentRightX - fillWidth;
-
-            // 渐变前景
-            QLinearGradient gradient(barStartX, barY, contentRightX, barY);
-            gradient.setColorAt(0, QColor(10, 132, 255));
-            gradient.setColorAt(1, QColor(10, 132, 255, 150));
-
-            painter.fillRect(barStartX, barY, fillWidth, barHeight, QBrush(gradient));
-
-            // 末端亮条
-            if (fillWidth > 0)
-                painter.fillRect(barStartX, barY, 2, barHeight, Qt::white);
-        }
-
-        currentY += itemHeight;
-    }
-
-    painter.restore();
-}
-
-void GameResultWidget::drawBackground(QPainter& painter)
-{
-    painter.save();
-
-    // 圆角主背景
-    QRect bgRect(QPoint(0, 0), designSize());
-    bgRect.adjust(10, 10, -10, -10);
-    int radius = 20;
-
-    QPainterPath path;
-    path.addRoundedRect(bgRect, radius, radius);
-
-    // 由上方深灰色过渡到下方黑色。
-    QLinearGradient bgGradient(bgRect.topLeft(), bgRect.bottomLeft());
-    bgGradient.setColorAt(0.0, QColor(40, 44, 52, 255));
-    bgGradient.setColorAt(1.0, QColor(0, 0, 0, 255));
-    painter.fillPath(path, bgGradient);
-
-    // 外边框
-    QPen borderPen(QColor(58, 65, 81), 2);
-    painter.setPen(borderPen);
-    painter.drawPath(path);
-
-    // 四角科技感装饰线
-    int bracketSize = 40;
-    int bracketOffset = 5;
-    QPen accentPen(GameStyles::neutralColor(), 3);
-    painter.setPen(accentPen);
-
-    // 左上
-    painter.drawLine(bgRect.topLeft() + QPoint(0, bracketSize), bgRect.topLeft());
-    painter.drawLine(bgRect.topLeft(), bgRect.topLeft() + QPoint(bracketSize, 0));
-
-    // 右上
-    painter.drawLine(bgRect.topRight() + QPoint(0, bracketSize), bgRect.topRight());
-    painter.drawLine(bgRect.topRight(), bgRect.topRight() - QPoint(bracketSize, 0));
-
-    // 左下
-    painter.drawLine(bgRect.bottomLeft() - QPoint(0, bracketSize), bgRect.bottomLeft());
-    painter.drawLine(bgRect.bottomLeft(), bgRect.bottomLeft() + QPoint(bracketSize, 0));
-
-    // 右下
-    painter.drawLine(bgRect.bottomRight() - QPoint(0, bracketSize), bgRect.bottomRight());
-    painter.drawLine(bgRect.bottomRight(), bgRect.bottomRight() - QPoint(bracketSize, 0));
-
-    painter.restore();
-}
-
-void GameResultWidget::drawHeader(QPainter& painter)
-{
-    painter.save();
-
-    int centerX = designSize().width() / 2;
-    int topY = 40;
-
-    // 1. 胜方标识跟随获胜队伍位置；平局时居中。
-
-    QString resultText;
-    QColor resultColor;
-    QRect resultRect;
-
-    if (m_result == RedWin) {
-        resultText = "WINNER";
-        resultColor = GameStyles::victoryGoldColor();
-        // 红方胜利标识位于左侧队伍信息附近。
-        resultRect = QRect(50, topY, 400, 80);
-
-        // 垂直渐变降低大字对队伍信息的遮挡。
-        QLinearGradient gradient(resultRect.topLeft(), resultRect.bottomLeft());
-        gradient.setColorAt(0, QColor(255, 215, 0, 255));
-        gradient.setColorAt(1, QColor(255, 215, 0, 0));
-        QPen textPen(QBrush(gradient), 0);
-        painter.setPen(textPen);
-        painter.setFont(GameStyles::getHeaderFont());
-        painter.drawText(resultRect, Qt::AlignLeft | Qt::AlignVCenter, resultText);
-
-    } else if (m_result == BlueWin) {
-        resultText = "WINNER";
-        resultColor = GameStyles::victoryGoldColor();
-        // 蓝方胜利标识位于右侧。
-        resultRect = QRect(designSize().width() - 450, topY, 400, 80);
-
-        QLinearGradient gradient(resultRect.topLeft(), resultRect.bottomLeft());
-        gradient.setColorAt(0, QColor(255, 215, 0, 255));
-        gradient.setColorAt(1, QColor(255, 215, 0, 0));
-        QPen textPen(QBrush(gradient), 0);
-        painter.setPen(textPen);
-        painter.setFont(GameStyles::getScoreFont());
-        painter.drawText(resultRect, Qt::AlignRight | Qt::AlignVCenter, resultText);
-    } else {
-        resultText = "DRAW";
-        resultColor = GameStyles::neutralColor();
-        // 平局标识居中。
-        resultRect = QRect(centerX - 200, topY, 400, 80);
-        painter.setPen(resultColor);
-        painter.setFont(GameStyles::getHeaderFont());
-        painter.drawText(resultRect, Qt::AlignCenter, resultText);
-    }
-
-    // 2. 中央比分
-    QRect redScoreRect(centerX - 160, topY, 100, 80);
-    painter.setPen(GameStyles::redTeamColor());
-    painter.setFont(GameStyles::getScoreFont());
-    painter.drawText(redScoreRect, Qt::AlignRight | Qt::AlignVCenter, QString::number(m_redScore));
-
-    QRect blueScoreRect(centerX + 60, topY, 100, 80);
-    painter.setPen(GameStyles::blueTeamColor());
-    painter.drawText(blueScoreRect, Qt::AlignLeft | Qt::AlignVCenter, QString::number(m_blueScore));
-
-    // 3. 比分上下方的局次与比赛时长
-    QRect roundRect(centerX - 100, topY - 10, 200, 30);
-
-    // 局次使用胶囊形背景。
-    QPainterPath pillPath;
-    pillPath.addRoundedRect(roundRect.adjusted(60, 0, -60, 0), 10, 10);
-    painter.fillPath(pillPath, QColor(255, 255, 255, 200));
-
-    painter.setPen(QColor(10, 14, 26));
-    painter.setFont(QFont("Microsoft YaHei", 10, QFont::Bold));
-    painter.drawText(roundRect, Qt::AlignCenter, QString("Round %1").arg(m_round));
-
-    // 比分下方显示本局时长。
-    QRect timeRect(centerX - 100, topY + 40, 200, 40);
-    painter.setPen(QColor(200, 200, 200));
-    painter.setFont(QFont("Microsoft YaHei", 10));
-    painter.drawText(timeRect, Qt::AlignTop | Qt::AlignHCenter, "Round Duration");
-
-    QRect timeValueRect(centerX - 100, topY + 60, 200, 30);
-    painter.setFont(QFont("Microsoft YaHei", 14, QFont::Bold));
-    painter.setPen(Qt::white);
-    painter.drawText(timeValueRect, Qt::AlignTop | Qt::AlignHCenter, m_gameTime);
-    if (!m_settlementReason.isEmpty()) {
-        const QRect reasonRect(centerX - 120, topY + 85, 240, 22);
-        painter.setFont(QFont("Microsoft YaHei", 10));
-        painter.drawText(reasonRect, Qt::AlignCenter, m_settlementReason);
-    }
-
-    // 4. 队名、校名和队徽，按“队名—队徽—比分—队徽—队名”排列。
-
-    int nameY = topY + 20;
-    int logoSize = 80;
-
-    // 红方队徽靠近中央比分。
-    QRect redLogoRect(centerX - 130 - logoSize, nameY - 10, logoSize, logoSize);
-
-    // 红方队徽
-    QPixmap redLogo(":/icons/red_team.svg");
-    if (!redLogo.isNull()) {
-        painter.drawPixmap(redLogoRect, redLogo.scaled(redLogoRect.size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
-    } else {
-        // 队徽缺失时绘制字母占位符。
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(GameStyles::redTeamColor());
-        painter.drawEllipse(redLogoRect);
-        painter.setPen(Qt::white);
-        painter.drawText(redLogoRect, Qt::AlignCenter, "LOGO");
-    }
-
-    // 红方队名位于队徽左侧。
-    QRect redNameRect(centerX - 450, nameY, 230, 60);
-    painter.setPen(Qt::white);
-    painter.setFont(GameStyles::getTeamNameFont());
-    painter.drawText(redNameRect, Qt::AlignRight | Qt::AlignTop, m_redSchool);
-
-    painter.setFont(GameStyles::getSchoolNameFont());
-    painter.setPen(QColor(200, 200, 200));
-    painter.drawText(redNameRect.adjusted(0, 30, 0, 0), Qt::AlignRight | Qt::AlignTop, m_redTeam);
-
-    // 蓝方队徽位于比分右侧。
-    QRect blueLogoRect(centerX + 130, nameY - 10, logoSize, logoSize);
-
-    // 蓝方队徽
-    QPixmap blueLogo(":/icons/blue_team.svg");
-    if (!blueLogo.isNull()) {
-        painter.drawPixmap(blueLogoRect, blueLogo.scaled(blueLogoRect.size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
-    } else {
-        // 队徽缺失时绘制字母占位符。
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(GameStyles::blueTeamColor());
-        painter.drawEllipse(blueLogoRect);
-        painter.setPen(Qt::white);
-        painter.drawText(blueLogoRect, Qt::AlignCenter, "LOGO");
-    }
-
-    // 蓝方队名位于队徽右侧。
-    QRect blueNameRect(centerX + 130 + logoSize + 20, nameY, 230, 60);
-    painter.setPen(Qt::white);
-    painter.setFont(GameStyles::getTeamNameFont());
-    painter.drawText(blueNameRect, Qt::AlignLeft | Qt::AlignTop, m_blueSchool);
-
-    painter.setFont(GameStyles::getSchoolNameFont());
-    painter.setPen(QColor(200, 200, 200));
-    painter.drawText(blueNameRect.adjusted(0, 30, 0, 0), Qt::AlignLeft | Qt::AlignTop, m_blueTeam);
-
-    painter.restore();
 }

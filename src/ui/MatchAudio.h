@@ -21,7 +21,7 @@ public:
   void setMusicVolume(float volume);
   void previewSeat(const QString &seat);
   void setPreviewEnabled(bool enabled);
-  void legacy(const QString &path, int loops);
+  void secondary(const QString &path, int loops);
   bool speaking() const { return current.priority != 0; }
   bool hasLine(const QString &name) const;
 
@@ -47,6 +47,8 @@ private:
   void health(int id, int hp);
   void death(int id);
   void bindEvents();
+  void bindFieldReports();
+  void resetReports();
 
   GameData &game;
   QMediaPlayer music, speech;
@@ -60,6 +62,8 @@ private:
   QHash<int, bool> alive;
   int lastBase = -1;
   int outpost = -1;
+  int lastEconomy = -1;
+  int previousTime = -1;
   int round = -1;
   int verdict = -1;
   int seat = -1;

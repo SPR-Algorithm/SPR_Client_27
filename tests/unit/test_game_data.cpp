@@ -459,6 +459,34 @@ private slots:
     }
   }
 
+  void testSettlementEventTotalsArePerRoundAndPerSide() {
+    GameData game;
+    game.setMatchProfile(RM::MatchProfile::Rmuc2027);
+    game.setCurrentRobotId(103);
+    robomaster::GameStatus state;
+    state.set_current_round(1);
+    state.set_current_stage(4);
+    game.updateGameStatus(state);
+    game.recordKill(103, 3);
+    game.recordKill(0, 103);
+    state.set_current_stage(5);
+    game.updateGameStatus(state);
+    auto infantry = [&](const QString &side) {
+      return game.dashboardData().value(side + "Robots").toList().at(1).toMap();
+    };
+    QCOMPARE(infantry("blue").value("kills").toInt(), 1);
+    QCOMPARE(infantry("red").value("kills").toInt(), 0);
+    QCOMPARE(infantry("red").value("deaths").toInt(), 1);
+    QCOMPARE(infantry("blue").value("deaths").toInt(), 1);
+    state.set_current_round(2);
+    state.set_current_stage(4);
+    game.updateGameStatus(state);
+    state.set_current_stage(5);
+    game.updateGameStatus(state);
+    QCOMPARE(infantry("blue").value("kills").toInt(), 0);
+    QCOMPARE(infantry("red").value("deaths").toInt(), 0);
+  }
+
   void test2027DashboardPatches() {
     for (const bool blue : {false, true}) {
       GameData game;

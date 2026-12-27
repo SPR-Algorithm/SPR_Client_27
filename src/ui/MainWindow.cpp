@@ -1892,7 +1892,7 @@ void MainWindow::updateGameResultWidgetGeometry() {
     return;
   }
 
-  m_gameResultWidget->setResolutionViewport(popupResolutionViewport());
+  m_gameResultWidget->setResolutionViewport(size());
   const int x = (width() - m_gameResultWidget->width()) / 2;
   const int y = (height() - m_gameResultWidget->height()) / 2;
   m_gameResultWidget->move(x, y);
@@ -3268,135 +3268,11 @@ void MainWindow::onGameStateUpdated() {
   // Results and reasons can arrive as separate patches, even with unchanged scores.
   const bool officialSettlement = stage == GameStage::SETTLEMENT && m_gameData->uses2027Protocol();
   const bool verdictReady = officialSettlement && m_gameData->determineWinner() <= 2;
-  if (m_gameResultWidget && !m_resultDismissed &&
-      (officialSettlement ? (verdictReady && !m_gameResultWidget->isVisible()) : enteredSettlement)) {
-    qInfo() << "[MainWindow] Entered settlement stage, showing result widget";
-
-    // 2027 档等待裁判结果，旧版沿用比分增量。
-    GameResultWidget::GameResult result = GameResultWidget::Draw;
-    const quint8 winner = m_gameData->determineWinner();
-    if (winner == 1) {
-      result = GameResultWidget::RedWin;
-    } else if (winner == 2) {
-      result = GameResultWidget::BlueWin;
-    }
-
-    // 填充当前数据
-    m_gameResultWidget->setPlayVictoryOnShow(m_matchAudio && !m_matchAudio->hasLine("victory"));
-    m_gameResultWidget->setGameData(
-      m_gameData->redRoundScoreDelta(), m_gameData->blueRoundScoreDelta(),
-      m_gameData->currentRound(), m_gameData->getFormattedStageElapsedTime());
-       // 补充增强统计，确保自动进入结算时也填充基地/前哨/哨兵等数据
-    {
-      int redSentryHP = 0;
-      int blueSentryHP = 0;
-      const auto &gameState = m_gameData->getGameState();
-      for (const auto &r : m_gameData->getRobotsByTeam(TeamColor::RED)) {
-        if (r.type != ::RobotType::SENTRY) continue;
-        if (r.lastUpdateTime < gameState.lastUpdateTime) continue;
-        redSentryHP += r.currentHP;
-      }
-      for (const auto &r : m_gameData->getRobotsByTeam(TeamColor::BLUE)) {
-        if (r.type != ::RobotType::SENTRY) continue;
-        if (r.lastUpdateTime < gameState.lastUpdateTime) continue;
-        blueSentryHP += r.currentHP;
-      }
-      int activated = m_gameData->activatedRuneArms();
-      int redEnergyActivations = m_gameData->isRedRuneActive() ? activated : 0;
-      int blueEnergyActivations = m_gameData->isBlueRuneActive() ? activated : 0;
-
-      m_gameResultWidget->setEnhancedGameStats(
-          m_gameData->redBaseHealth(), m_gameData->blueBaseHealth(),
-          m_gameData->redOutpostHealth(), m_gameData->blueOutpostHealth(),
-          redSentryHP, blueSentryHP, redEnergyActivations, blueEnergyActivations,
-          QString());
-    }
-
-    // 同步填充单兵统计（确保自动进入结算时也显示单兵伤害）
-    {
-      QMap<int, GameResultWidget::RobotStats> redMap;
-      QMap<int, GameResultWidget::RobotStats> blueMap;
-      const QMap<int, quint32> damageMap = m_gameData->getDamageByRobot();
-      for (const auto &r : m_gameData->getRobotsByTeam(TeamColor::RED)) {
-        GameResultWidget::RobotStats s;
-        s.name = r.name.isEmpty() ? QStringLiteral("R%1").arg(r.robotId) : r.name;
-        s.currentHP = r.currentHP;
-        s.maxHP = r.maxHP;
-        s.damageDealt = static_cast<int>(damageMap.value(r.robotId, 0));
-        s.damageTaken = 0;
-        s.kills = 0;
-        s.deaths = (r.currentHP <= 0) ? 1 : 0;
-        s.isAlive = (r.currentHP > 0);
-        redMap.insert(r.robotId, s);
-      }
-      for (const auto &r : m_gameData->getRobotsByTeam(TeamColor::BLUE)) {
-        GameResultWidget::RobotStats s;
-        s.name = r.name.isEmpty() ? QStringLiteral("B%1").arg(r.robotId - 100) : r.name;
-        s.currentHP = r.currentHP;
-        s.maxHP = r.maxHP;
-        s.damageDealt = static_cast<int>(damageMap.value(r.robotId, 0));
-        s.damageTaken = 0;
-        s.kills = 0;
-        s.deaths = (r.currentHP <= 0) ? 1 : 0;
-        s.isAlive = (r.currentHP > 0);
-        blueMap.insert(r.robotId, s);
-      }
-      m_gameResultWidget->setRobotStats(redMap, blueMap);
-    }
-
-    // 显示结果（带失败/胜利动画）
-    qDebug() << "[MainWindow] Entered settlement -> showResult (auto) result=" << static_cast<int>(result) << "reason=" << static_cast<int>(GameResultWidget::TimeUp);
-    m_gameResultWidget->setSettlementReason(m_gameData->settlementReason());
-    m_gameResultWidget->showResult(result, GameResultWidget::TimeUp);
-    m_gameResultWidget->show();
-    updateGameResultWidgetGeometry();
-    ensureOverlayRaisedIfActive();
-
-    // 结算面板可见期间订阅相关 GameData 更新
-    if (m_gameResultUpdateConns.isEmpty() && m_gameData) {
-      m_gameResultUpdateConns.append(connect(m_gameData, &GameData::baseHealthUpdated, this, [this](TeamColor){
-        QMetaObject::invokeMethod(this, [this]() { refreshGameResultWidgetStats(); }, Qt::QueuedConnection);
-      }));
-      m_gameResultUpdateConns.append(connect(m_gameData, &GameData::outpostHealthUpdated, this, [this](TeamColor){
-        refreshGameResultWidgetStats();
-      }));
-      m_gameResultUpdateConns.append(connect(m_gameData, &GameData::robotDataUpdated, this, [this](quint8){
-        refreshGameResultWidgetStats();
-      }));
-      m_gameResultUpdateConns.append(connect(m_gameData, &GameData::damageEventOccurred, this, [this](quint8, quint8, quint16){
-        refreshGameResultWidgetStats();
-      }));
-      m_gameResultUpdateConns.append(connect(m_gameData, &GameData::redRuneStatusUpdated, this, [this](){
-        refreshGameResultWidgetStats();
-      }));
-      m_gameResultUpdateConns.append(connect(m_gameData, &GameData::blueRuneStatusUpdated, this, [this](){
-        refreshGameResultWidgetStats();
-      }));
-
-      // 首次显示时立即刷新，确保数据最新
-      refreshGameResultWidgetStats();
-    }
-  } else if (stage == GameStage::SETTLEMENT && (officialSettlement ? verdictReady : scoreChangedForUi) &&
-             m_gameResultWidget && m_gameResultWidget->isVisible()) {
-    GameResultWidget::GameResult result = GameResultWidget::Draw;
-    const quint8 winner = m_gameData->determineWinner();
-    if (winner == 1) {
-      result = GameResultWidget::RedWin;
-    } else if (winner == 2) {
-      result = GameResultWidget::BlueWin;
-    }
-
-    m_gameResultWidget->setPlayVictoryOnShow(m_matchAudio && !m_matchAudio->hasLine("victory"));
-    m_gameResultWidget->setGameData(
-        m_gameData->redRoundScoreDelta(), m_gameData->blueRoundScoreDelta(),
-        m_gameData->currentRound(), m_gameData->getFormattedStageElapsedTime());
-    m_gameResultWidget->setSettlementReason(m_gameData->settlementReason());
-    if (!officialSettlement || result != m_gameResultWidget->displayedResult())
-      m_gameResultWidget->showResult(result, GameResultWidget::TimeUp);
-    else
-      m_gameResultWidget->update();
-    updateGameResultWidgetGeometry();
-    ensureOverlayRaisedIfActive();
+  if (enteredSettlement && m_miniMapLarge && !m_miniMapLarge->isHidden())
+    toggleLargeMiniMap();
+  if (stage == GameStage::SETTLEMENT && m_gameResultWidget && !m_resultDismissed &&
+      (officialSettlement ? verdictReady : (enteredSettlement || scoreChangedForUi))) {
+    onGameResultReceived(m_gameData->determineWinner());
   }
 
   updateSiloPanelVisibility();
@@ -3480,200 +3356,86 @@ void MainWindow::onGameResultReceived(quint8 winner) {
     return;
   }
 
-  // 填充比分与时间（显示回合持续时间，来自 GameStatus.stage_elapsed_sec）
-  m_gameResultWidget->setPlayVictoryOnShow(m_matchAudio && !m_matchAudio->hasLine("victory"));
-  m_gameResultWidget->setGameData(
-    m_gameData->redRoundScoreDelta(), m_gameData->blueRoundScoreDelta(),
-    m_gameData->currentRound(), m_gameData->getFormattedStageElapsedTime());
-
-  // 队伍信息
-  m_gameResultWidget->setTeamData(m_gameData->redTeamName(),
-                                  m_gameData->blueTeamName(), QString(),
-                                  QString());
-
-  // 构造机器人统计摘要
-  QMap<int, GameResultWidget::RobotStats> redMap;
-  QMap<int, GameResultWidget::RobotStats> blueMap;
-  // 填充各机器人统计和 GameData 中的伤害数据
-  const QMap<int, quint32> damageMap = m_gameData->getDamageByRobot();
-  for (const auto &r : m_gameData->getRobotsByTeam(TeamColor::RED)) {
-    GameResultWidget::RobotStats s;
-    s.name = r.name.isEmpty() ? QStringLiteral("R%1").arg(r.robotId) : r.name;
-    s.currentHP = r.currentHP;
-    s.maxHP = r.maxHP;
-    s.damageDealt = static_cast<int>(damageMap.value(r.robotId, 0));
-    s.damageTaken = 0;
-    s.kills = 0;
-    s.deaths = (r.currentHP <= 0) ? 1 : 0;
-    s.isAlive = (r.currentHP > 0);
-    redMap.insert(r.robotId, s);
+  const bool modern = m_gameData->uses2027Protocol();
+  if (modern && winner > 2) return; // 结算与裁判结果可以分包到达。
+  const auto result = m_gameData->settlementReason() == QStringLiteral("异常终止")
+      ? GameResultWidget::Terminated
+      : winner == 1 ? GameResultWidget::RedWin
+      : winner == 2 ? GameResultWidget::BlueWin : GameResultWidget::Draw;
+  m_gameResultWidget->setPlayVictoryOnShow(m_matchAudio && !modern);
+  refreshGameResultWidgetStats();
+  if (!m_gameResultWidget->isVisible() || result != m_gameResultWidget->displayedResult()) {
+    updateGameResultWidgetGeometry();
+    m_gameResultWidget->showResult(result);
+    ensureOverlayRaisedIfActive();
+    m_gameResultWidget->raise();
   }
 
-  for (const auto &r : m_gameData->getRobotsByTeam(TeamColor::BLUE)) {
-    GameResultWidget::RobotStats s;
-    s.name = r.name.isEmpty() ? QStringLiteral("B%1").arg(r.robotId - 100) : r.name;
-    s.currentHP = r.currentHP;
-    s.maxHP = r.maxHP;
-    s.damageDealt = static_cast<int>(damageMap.value(r.robotId, 0));
-    s.damageTaken = 0;
-    s.kills = 0;
-    s.deaths = (r.currentHP <= 0) ? 1 : 0;
-    s.isAlive = (r.currentHP > 0);
-    blueMap.insert(r.robotId, s);
-  }
-
-  m_gameResultWidget->setRobotStats(redMap, blueMap);
-
-  // 伤害事件无法提供分项统计时，使用协议中的队伍总量兜底，保证“伤害总量”
-  // 与权威的 GlobalUnitStatus 一致。
-  QMap<QString, QVariant> detailed;
-  detailed.insert("redTotalDamage", QVariant(m_gameData->redTotalDamage()));
-  detailed.insert("blueTotalDamage", QVariant(m_gameData->blueTotalDamage()));
-  m_gameResultWidget->setDetailedStats(detailed);
-
-  // 补充增强统计（来自 GameData / MQTT 转发的数据），用于结算面板展示
-  int redSentryHP = 0;
-  int blueSentryHP = 0;
-  const auto &gameState = m_gameData->getGameState();
-  // 只有在哨兵在本局内有更新时才把其血量计入结算面板，避免使用初始化默认值(600)
-  for (const auto &r : m_gameData->getRobotsByTeam(TeamColor::RED)) {
-    if (r.type != ::RobotType::SENTRY) continue;
-    if (r.lastUpdateTime < gameState.lastUpdateTime) {
-      continue; // 未在本局收到过更新，视为未上报
-    }
-    redSentryHP += r.currentHP;
-  }
-  for (const auto &r : m_gameData->getRobotsByTeam(TeamColor::BLUE)) {
-    if (r.type != ::RobotType::SENTRY) continue;
-    if (r.lastUpdateTime < gameState.lastUpdateTime) {
-      continue;
-    }
-    blueSentryHP += r.currentHP;
-  }
-
-  int activated = m_gameData->activatedRuneArms();
-  int redEnergyActivations = m_gameData->isRedRuneActive() ? activated : 0;
-  int blueEnergyActivations = m_gameData->isBlueRuneActive() ? activated : 0;
-
-  m_gameResultWidget->setEnhancedGameStats(
-      m_gameData->redBaseHealth(), m_gameData->blueBaseHealth(),
-      m_gameData->redOutpostHealth(), m_gameData->blueOutpostHealth(),
-      redSentryHP, blueSentryHP, redEnergyActivations, blueEnergyActivations,
-      QString());
-
-  // 根据 winner 映射结果类型
-  GameResultWidget::GameResult result = GameResultWidget::Draw;
-  GameResultWidget::WinReason reason = GameResultWidget::TimeUp;
-  if (winner == 1) {
-    result = GameResultWidget::RedWin;
-    reason = GameResultWidget::TimeUp;
-  } else if (winner == 2) {
-    result = GameResultWidget::BlueWin;
-    reason = GameResultWidget::TimeUp;
-  } else if (winner == 0) {
-    // 平局（与 enteredSettlement 路径保持一致）
-    result = GameResultWidget::Draw;
-    reason = GameResultWidget::TimeUp;
-  }
-
-  qDebug() << "[MainWindow] onGameResultReceived: winner=" << static_cast<int>(winner)
-           << "mapped result=" << static_cast<int>(result) << "reason=" << static_cast<int>(reason);
-  m_gameResultWidget->setSettlementReason(m_gameData->settlementReason());
-  m_gameResultWidget->showResult(result, reason);
-  m_gameResultWidget->show();
-  updateGameResultWidgetGeometry();
-  ensureOverlayRaisedIfActive();
-  m_gameResultWidget->raise();
-
-  // 尚未订阅时，为可见的结算面板建立临时更新连接
-  if (m_gameResultUpdateConns.isEmpty() && m_gameData) {
-    m_gameResultUpdateConns.append(connect(m_gameData, &GameData::baseHealthUpdated, this, [this](TeamColor){
-      QMetaObject::invokeMethod(this, [this]() { refreshGameResultWidgetStats(); }, Qt::QueuedConnection);
-    }));
-    m_gameResultUpdateConns.append(connect(m_gameData, &GameData::outpostHealthUpdated, this, [this](TeamColor){
-      refreshGameResultWidgetStats();
-    }));
-    m_gameResultUpdateConns.append(connect(m_gameData, &GameData::robotDataUpdated, this, [this](quint8){
-      refreshGameResultWidgetStats();
-    }));
-    m_gameResultUpdateConns.append(connect(m_gameData, &GameData::damageEventOccurred, this, [this](quint8, quint8, quint16){
-      refreshGameResultWidgetStats();
-    }));
-    m_gameResultUpdateConns.append(connect(m_gameData, &GameData::redRuneStatusUpdated, this, [this](){
-      refreshGameResultWidgetStats();
-    }));
-    m_gameResultUpdateConns.append(connect(m_gameData, &GameData::blueRuneStatusUpdated, this, [this](){
-      refreshGameResultWidgetStats();
-    }));
-
-    // 首次刷新
-    refreshGameResultWidgetStats();
+  if (m_gameResultUpdateConns.isEmpty()) {
+    auto watch = [this](auto signal) {
+      m_gameResultUpdateConns.append(connect(m_gameData, signal, this,
+          &MainWindow::refreshGameResultWidgetStats, Qt::QueuedConnection));
+    };
+    watch(&GameData::baseHealthUpdated);
+    watch(&GameData::outpostHealthUpdated);
+    watch(&GameData::robotDataUpdated);
+    watch(&GameData::damageEventOccurred);
+    watch(&GameData::redRuneStatusUpdated);
+    watch(&GameData::blueRuneStatusUpdated);
   }
 }
 
+void MainWindow::refreshGameResultWidgetStats() {
+  if (!m_gameResultWidget || !m_gameData || m_resultDismissed ||
+      m_gameData->getCurrentStage() != GameStage::SETTLEMENT) return;
 
-  void MainWindow::refreshGameResultWidgetStats() {
-    if (!m_gameResultWidget || !m_gameData) return;
+  // 和指挥屏使用同一份阵营、比分和血量快照，胜负单独取自本局裁判结果。
+  const bool modern = m_gameData->uses2027Protocol();
+  m_gameResultWidget->setGameData(m_gameData->redScore(), m_gameData->blueScore(),
+      m_gameData->currentRound(), m_gameData->getFormattedStageElapsedTime());
+  m_gameResultWidget->setTeamData(m_gameData->redTeamName(), m_gameData->blueTeamName(), {}, {});
+  m_gameResultWidget->setSettlementReason(m_gameData->settlementReason());
 
-    int redSentryHP = 0;
-    int blueSentryHP = 0;
-    const auto &gameState = m_gameData->getGameState();
-    for (const auto &r : m_gameData->getRobotsByTeam(TeamColor::RED)) {
-      if (r.type != ::RobotType::SENTRY) continue;
-      if (r.lastUpdateTime < gameState.lastUpdateTime) continue;
-      redSentryHP += r.currentHP;
+  QVariantMap detail = m_gameData->dashboardData();
+  detail.insert("modern", modern);
+  detail.insert("ownBlue", m_gameData->getCurrentRobotId() >= 100);
+  detail.insert("bases", m_gameData->hasBases());
+  detail.insert("control", m_gameData->hasControlPoints());
+  detail.insert("mode", m_gameData->hasBases() ? QStringLiteral("超级对抗赛")
+                : m_gameData->hasControlPoints() ? QStringLiteral("联盟赛  3V3")
+                                                 : QStringLiteral("联盟赛  1V1"));
+  if (modern) {
+    // 结算只保留整队读数，不再为每一辆车创建战报卡片。
+    for (const QString &side : {QStringLiteral("red"), QStringLiteral("blue")}) {
+      int count = 0;
+      const auto cards = detail.take(side + "Robots").toList();
+      for (const auto &entry : cards)
+        count += entry.toMap().value("kills").toInt();
+      if (!cards.isEmpty()) detail.insert(side + "Kills", count);
     }
-    for (const auto &r : m_gameData->getRobotsByTeam(TeamColor::BLUE)) {
-      if (r.type != ::RobotType::SENTRY) continue;
-      if (r.lastUpdateTime < gameState.lastUpdateTime) continue;
-      blueSentryHP += r.currentHP;
-    }
-
-    int activated = m_gameData->activatedRuneArms();
-    int redEnergyActivations = m_gameData->isRedRuneActive() ? activated : 0;
-    int blueEnergyActivations = m_gameData->isBlueRuneActive() ? activated : 0;
-
-    m_gameResultWidget->setEnhancedGameStats(
-        m_gameData->redBaseHealth(), m_gameData->blueBaseHealth(),
-        m_gameData->redOutpostHealth(), m_gameData->blueOutpostHealth(),
-        redSentryHP, blueSentryHP, redEnergyActivations, blueEnergyActivations,
-        QString());
-
-    // 更新机器人、伤害和协议总量
-    QMap<int, GameResultWidget::RobotStats> redMap;
-    QMap<int, GameResultWidget::RobotStats> blueMap;
-    const QMap<int, quint32> damageMap = m_gameData->getDamageByRobot();
-    for (const auto &r : m_gameData->getRobotsByTeam(TeamColor::RED)) {
-      GameResultWidget::RobotStats s;
-      s.name = r.name.isEmpty() ? QStringLiteral("R%1").arg(r.robotId) : r.name;
-      s.currentHP = r.currentHP;
-      s.maxHP = r.maxHP;
-      s.damageDealt = static_cast<int>(damageMap.value(r.robotId, 0));
-      s.damageTaken = 0;
-      s.kills = 0;
-      s.deaths = (r.currentHP <= 0) ? 1 : 0;
-      s.isAlive = (r.currentHP > 0);
-      redMap.insert(r.robotId, s);
-    }
-    for (const auto &r : m_gameData->getRobotsByTeam(TeamColor::BLUE)) {
-      GameResultWidget::RobotStats s;
-      s.name = r.name.isEmpty() ? QStringLiteral("B%1").arg(r.robotId - 100) : r.name;
-      s.currentHP = r.currentHP;
-      s.maxHP = r.maxHP;
-      s.damageDealt = static_cast<int>(damageMap.value(r.robotId, 0));
-      s.damageTaken = 0;
-      s.kills = 0;
-      s.deaths = (r.currentHP <= 0) ? 1 : 0;
-      s.isAlive = (r.currentHP > 0);
-      blueMap.insert(r.robotId, s);
-    }
-    m_gameResultWidget->setRobotStats(redMap, blueMap);
-
-    QMap<QString, QVariant> detailed;
-    detailed.insert("redTotalDamage", QVariant(m_gameData->redTotalDamage()));
-    detailed.insert("blueTotalDamage", QVariant(m_gameData->blueTotalDamage()));
-    m_gameResultWidget->setDetailedStats(detailed);
+  } else {
+    detail.insert("redTotalDamage", m_gameData->redTotalDamage());
+    detail.insert("blueTotalDamage", m_gameData->blueTotalDamage());
+    const auto roster = [this](TeamColor color) {
+      QMap<int, GameResultWidget::RobotStats> robots;
+      for (const auto &r : m_gameData->getRobotsByTeam(color))
+        robots[r.robotId].currentHP = r.currentHP;
+      return robots;
+    };
+    m_gameResultWidget->setRobotStats(roster(TeamColor::RED), roster(TeamColor::BLUE));
   }
+  m_gameResultWidget->setDetailedStats(detail);
+  const int activated = m_gameData->activatedRuneArms();
+  m_gameResultWidget->setEnhancedGameStats(
+      modern ? detail.value("redBaseHp", -1).toInt() : m_gameData->redBaseHealth(),
+      modern ? detail.value("blueBaseHp", -1).toInt() : m_gameData->blueBaseHealth(),
+      modern ? detail.value("redOutpostHp", -1).toInt() : m_gameData->redOutpostHealth(),
+      modern ? detail.value("blueOutpostHp", -1).toInt() : m_gameData->blueOutpostHealth(),
+      -1, -1,
+      m_gameData->isRedRuneActive() ? activated : 0,
+      m_gameData->isBlueRuneActive() ? activated : 0, {});
+}
+
 // 视频源切换（切换时设置为未连接）
 void MainWindow::onVideoSourceChanged(const QString &url, bool isPlaying) {
   if (m_qmlSettingsPanel && m_qmlSettingsPanel->rootObject()) {
@@ -4486,6 +4248,11 @@ void MainWindow::applyTacticalMode(bool enabled) {
     return;
   }
 
+  // The pilot map is parented to the window and would otherwise sit above
+  // the dashboard or the results after a dart timeout or Ctrl+T.
+  if (enabled && m_miniMapLarge && !m_miniMapLarge->isHidden())
+    toggleLargeMiniMap();
+
   // 用户手动切回战术模式时，取消飞镖命中视图等待
   if (enabled && m_dartHitViewPending) {
     if (m_dartHitHeroDeployCamActive) {
@@ -5184,7 +4951,7 @@ void MainWindow::toggleLargeMiniMap() {
     return;
   }
 
-  if (m_miniMapLarge->isVisible()) {
+  if (!m_miniMapLarge->isHidden()) {
     safeQuickHide(m_miniMapLarge);
     if (m_miniMapLegendPanel)
       m_miniMapLegendPanel->hide();
@@ -6297,7 +6064,7 @@ void MainWindow::setupAudio() {
 
 void MainWindow::playSecondarySound(const QString &filePath, int loops) {
   if (m_matchAudio)
-    m_matchAudio->legacy(filePath, loops);
+    m_matchAudio->secondary(filePath, loops);
 }
 
 void MainWindow::playSoundFromResourceFolder(const QString &fileName) {
@@ -6315,6 +6082,8 @@ void MainWindow::playSoundFromResourceFolder(const QString &fileName) {
 }
 
 void MainWindow::playRuneVoicePrompt(int runeType, int remainingChances) {
+  if (m_gameData && m_gameData->uses2027Protocol())
+    return; // MatchAudio handles the same signal without a legacy file check.
   const auto type = runeType == static_cast<int>(RM::RuneVoiceType::Large)
                         ? RM::RuneVoiceType::Large
                         : RM::RuneVoiceType::Small;
