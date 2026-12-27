@@ -3571,6 +3571,9 @@ void GameData::updateGlobalLogisticsStatus(
     emit currentTeamEconomyChanged();
   }
 
+  if (partial && previousTechLevel > 0 && logistics.techLevel > previousTechLevel)
+    emit techLevelIncreased();
+
   if (previousCount != m_dashboardLogistics.size() || previousRemainingEconomy != logistics.remainingEconomy ||
       previousTotalEconomyObtained != logistics.totalEconomyObtained ||
       previousTechLevel != logistics.techLevel ||
@@ -4636,8 +4639,11 @@ void GameData::updateRobotModuleStatus(const robomaster::RobotModuleStatus &patc
     auto &state = m_dashboardHeavy[m_currentRobotId];
     const int permission = static_cast<int>(data.laser_detection_module());
     heavyPermissionChanged = state.permission < permission;
-    if (heavyPermissionChanged)
+    if (heavyPermissionChanged) {
       state.permission = permission;
+      if (permission == 1)
+        emit heavyPermissionGranted();
+    }
   }
 
   // 2. 同时维护旧的列表结构，兼容已有的 Repeater 显示

@@ -199,15 +199,17 @@ void BattleMessageWidget::showKill(int killerId, bool killerIsRed, int victimId,
     m_opacity = 1.0;
 
     // --- 音效播放逻辑 (优先级: 连杀 > 第一滴血 > 普通击杀) ---
-    if (killStreak >= 2 && killStreak <= 5 && m_killStreakSounds[killStreak]->source().isValid()) {
-        m_killStreakSounds[killStreak]->stop();
-        m_killStreakSounds[killStreak]->play();
-    } else if (isFirstBlood && m_firstBloodSound->source().isValid()) {
-        m_firstBloodSound->stop();
-        m_firstBloodSound->play();
-    } else if (m_killSound->source().isValid()) {
-        m_killSound->stop();
-        m_killSound->play();
+    // MatchAudio handles 2027 kills and prevents overlap with other reports.
+    if (!m_gameData || !m_gameData->uses2027Protocol()) {
+        QSoundEffect *effect = m_killSound;
+        if (killStreak >= 2 && killStreak <= 5 && m_killStreakSounds[killStreak]->source().isValid())
+            effect = m_killStreakSounds[killStreak];
+        else if (isFirstBlood && m_firstBloodSound->source().isValid())
+            effect = m_firstBloodSound;
+        if (effect->source().isValid()) {
+            effect->stop();
+            effect->play();
+        }
     }
 
     // 停止之前的动画

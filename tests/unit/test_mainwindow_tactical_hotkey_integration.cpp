@@ -131,6 +131,8 @@ private slots:
     QKeyEvent operationScreenM(QEvent::KeyPress, Qt::Key_M, Qt::NoModifier);
     QApplication::sendEvent(clientTarget, &operationScreenM);
     QVERIFY(operationScreenM.isAccepted());
+    auto *pilotMap = window.findChild<QQuickWidget *>("pilotLargeMiniMap");
+    QVERIFY(pilotMap && !pilotMap->isHidden());
     QVERIFY(!window.tacticalLargeMapMode());
     QCOMPARE(modeChangedSpy.count(), 1);
 
@@ -138,6 +140,7 @@ private slots:
                                 Qt::ControlModifier);
     QApplication::sendEvent(clientTarget, &enterTacticalMode);
     QVERIFY(enterTacticalMode.isAccepted());
+    QVERIFY(pilotMap->isHidden());
     QVERIFY(tacticalPage->rootObject()
                 ->property("cameraRefreshEnabled")
                 .toBool());
@@ -418,6 +421,125 @@ private slots:
     QVERIFY(voice->source().path().endsWith("/red/end.wav"));
   }
 
+  void testTrainingSpeechRouting() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const auto oldDir = qgetenv("RM_LOCAL_AUDIO_DIR");
+    const auto restore = qScopeGuard([&] {
+      if (oldDir.isNull()) qunsetenv("RM_LOCAL_AUDIO_DIR");
+      else qputenv("RM_LOCAL_AUDIO_DIR", oldDir);
+    });
+    qputenv("RM_LOCAL_AUDIO_DIR", temp.path().toLocal8Bit());
+    const QDir dir(temp.path());
+    for (const auto &side : {QString("red"), QString("blue")}) {
+      QVERIFY(dir.mkdir(side));
+      for (const auto *key : {"outpost-attack", "incoming-dart", "dart-ready",
+                              "enemy-heavy", "strike", "danger", "defenses-offline",
+                              "minute", "rune-active", "beacon", "upgrade-complete",
+                              "repairing", "assembly", "mission-fail", "available",
+                              "building-off", "power-down", "alert", "tech", "cash-low"})
+        QVERIFY(QFile::copy(":/console/confirm.wav", dir.filePath(side + "/" + key + ".wav")));
+    }
+    for (int seat : {1, 101}) {
+      GameData data;
+      data.setMatchProfile(RM::MatchProfile::Rmuc2027);
+      data.setCurrentRobotId(seat);
+      RM::MatchAudio player(data, nullptr);
+      auto *voice = player.findChild<QMediaPlayer *>("matchVoice");
+      QVERIFY(voice);
+      voice->audioOutput()->setMuted(true);
+      player.start();
+      robomaster::GameStatus stage;
+      stage.set_current_round(1);
+      stage.set_current_stage(int(GameStage::BATTLE));
+      stage.set_stage_countdown_sec(300);
+      data.updateGameStatus(stage);
+      const auto check = [&](const QString &key) {
+        const auto expected = dir.filePath((seat == 1 ? "red/" : "blue/") + key + ".wav");
+        QCOMPARE(voice->source().toLocalFile(), expected);
+        player.setEffectsVolume(0);
+        player.setEffectsVolume(.5);
+      };
+      const auto event = [&](int id, const char *param = "") {
+        robomaster::RoboMasterMessage msg;
+        msg.mutable_event()->set_event_id(id);
+        msg.mutable_event()->set_param(param);
+        data.processProtocolData(msg);
+      };
+      player.secondary(dir.filePath("red/tech.wav"), 3);
+      QVERIFY(voice->source().isEmpty());
+      robomaster::GlobalUnitStatus status;
+      status.set_outpost_health(1000);
+      status.set_enemy_outpost_health(1000);
+      data.updateGlobalUnitStatus(status);
+      if (seat == 1) status.set_enemy_outpost_health(850);
+      else status.set_outpost_health(850);
+      data.updateGlobalUnitStatus(status);
+      QVERIFY(voice->source().isEmpty());
+      status.set_outpost_health(800);
+      status.set_enemy_outpost_health(800);
+      data.updateGlobalUnitStatus(status);
+      check("outpost-attack");
+      event(10);
+      check("incoming-dart");
+      player.secondary("resources/sounds/dart_can_open.mov", 1);
+      check("dart-ready");
+      player.secondary("resources/sounds/enemy_buyback_hero_revived.mp3", 1);
+      check("enemy-heavy");
+      event(9, seat == 1 ? "1,4" : "2,4");
+      check("strike");
+      event(9, seat == 1 ? "2,4" : "1,4");
+      check("alert");
+      event(12);
+      check("building-off");
+      event(13);
+      check("power-down");
+      event(15, "0");
+      check("assembly");
+      event(15, "5");
+      check("mission-fail");
+      event(3, "5,9.4");
+      check("rune-active");
+      robomaster::MapClickInfo marker;
+      marker.set_type(1);
+      marker.set_mode(1);
+      marker.set_map_x(6);
+      marker.set_map_y(7);
+      data.receiveMapClick(marker);
+      check("beacon");
+      robomaster::GlobalLogisticsStatus logistics;
+      logistics.set_remaining_economy(500);
+      logistics.set_tech_level(1);
+      data.updateGlobalLogisticsStatus(logistics);
+      logistics.set_tech_level(2);
+      data.updateGlobalLogisticsStatus(logistics);
+      check("tech");
+      if (seat == 1) {
+        logistics.set_tech_level(3);
+        data.updateGlobalLogisticsStatus(logistics);
+      } else {
+        robomaster::RobotModuleStatus permission;
+        permission.set_laser_detection_module(1);
+        data.updateRobotModuleStatus(permission);
+      }
+      check("available");
+      logistics.set_remaining_economy(0);
+      data.updateGlobalLogisticsStatus(logistics);
+      check("cash-low");
+      event(16, seat == 1 ? "1" : "101");
+      check("upgrade-complete");
+      stage.set_stage_countdown_sec(61);
+      data.updateGameStatus(stage);
+      stage.set_stage_countdown_sec(60);
+      data.updateGameStatus(stage);
+      check("minute");
+      stage.set_is_paused(true);
+      data.updateGameStatus(stage);
+      event(14);
+      QVERIFY(!player.speaking());
+    }
+  }
+
   void testPreMatchTrackOverrides() {
     QTemporaryDir temp;
     QVERIFY(temp.isValid());
@@ -431,6 +553,8 @@ private slots:
     for (const auto *name : {"prepare.wav", "selfcheck.wav", "countdown.wav", "battle.wav",
                              "final-minute.wav", "win.wav", "loss.wav", "draw.wav"})
       QVERIFY(QFile::copy(":/console/confirm.wav", dir.filePath(name)));
+    QVERIFY(dir.mkdir("blue"));
+    QVERIFY(QFile::copy(":/console/confirm.wav", dir.filePath("blue/battle.wav")));
     GameData game;
     game.setMatchProfile(RM::MatchProfile::Rmuc2027);
     RM::MatchAudio player(game, nullptr);
@@ -451,6 +575,10 @@ private slots:
     check(GameStage::COUNTDOWN, "countdown.wav");
     packet.clear_stage_countdown_sec();
     check(GameStage::BATTLE, "battle.wav");
+    game.setCurrentRobotId(103);
+    QCOMPARE(music->source().toLocalFile(), dir.filePath("blue/battle.wav"));
+    game.setCurrentRobotId(3);
+    QCOMPARE(music->source().toLocalFile(), dir.filePath("battle.wav"));
     QSignalSpy switches(music, &QMediaPlayer::sourceChanged);
     packet.clear_current_stage();
     bool reachedMinute = false;

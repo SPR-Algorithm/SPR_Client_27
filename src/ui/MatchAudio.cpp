@@ -66,7 +66,8 @@ MatchAudio::MatchAudio(GameData &data, QObject *parent)
 }
 
 bool MatchAudio::hasOpeningMusic() const {
-  return files.contains("bgm") || files.contains("menu");
+  return files.contains("bgm") || files.contains("menu") ||
+         files.contains(side() + "bgm") || files.contains(side() + "menu");
 }
 
 void MatchAudio::start() {
@@ -132,7 +133,11 @@ void MatchAudio::updateMusic() {
   else if (stage != GameStage::NOT_STARTED && stage != GameStage::SETTLEMENT)
     order << "fallback-prepare";
   order << "fallback-menu";
-  for (const QString &key : order) {
+  for (const QString &name : order) {
+    if (game.uses2027Protocol() && (name == "gamebg" || name == "min3bgm" || name == "20game_finish"))
+      continue;
+    const QString variant = side() + name;
+    const QString key = files.contains(variant) ? variant : name;
     if (!files.contains(key))
       continue;
     const auto url = QUrl::fromLocalFile(files.value(key));
@@ -141,7 +146,7 @@ void MatchAudio::updateMusic() {
       gain.stop();
       bed.setVolume(0);
       music.setSource(url);
-      music.setLoops(key == "20game_finish" ? 1 : QMediaPlayer::Infinite);
+      music.setLoops(name == "20game_finish" ? 1 : QMediaPlayer::Infinite);
       mix();
     }
     if (!music.isPlaying() && music.mediaStatus() != QMediaPlayer::EndOfMedia) {
@@ -168,9 +173,29 @@ bool MatchAudio::say(const QString &name, int priority, int cooldown) {
   return true;
 }
 
-void MatchAudio::legacy(const QString &path, int loops) {
+void MatchAudio::secondary(const QString &path, int loops) {
   if (!effectsLevel)
     return;
+  // Only these reminders originate in the window/analyzer. All other 2027
+  // reports come directly from validated GameData events, never from old audio.
+  if (game.uses2027Protocol()) {
+    if (!inBattle())
+      return;
+    const auto key = QFileInfo(path).completeBaseName();
+    if (key == "dart_can_open")
+      say("dart-ready", Tactical, 12000);
+    else if (key == "outpost_revive")
+      say("repair-needed", Notice, 30000);
+    else if (key.startsWith("enemy_buyback_")) {
+      if (key.contains("aerial"))
+        say("air-enemy", Warning, 5000);
+      else if (key.contains("infantry"))
+        say("enemy-infantry", Tactical, 5000);
+      else
+        say("enemy-heavy", Tactical, 5000);
+    }
+    return;
+  }
   const QFileInfo f(QDir(QCoreApplication::applicationDirPath()), path);
   if (f.isFile() && f.isReadable())
     enqueue({f.absoluteFilePath(), Tactical, clock.elapsed() + 6000, qMax(1, loops)});
@@ -254,6 +279,7 @@ void MatchAudio::advance() {
 void MatchAudio::setPerspective() {
   if (seat == game.currentRobotId())
     return;
+  const bool changedTeam = seat >= 0 && (seat < 100) != red();
   seat = game.currentRobotId();
   if (current.priority != Preview)
     clearSpeech();
@@ -262,8 +288,14 @@ void MatchAudio::setPerspective() {
   deadlines.clear();
   if (current.priority == Preview)
     deadlines.insert(previewKey, previewUntil);
+  resetReports();
+  if (changedTeam)
+    updateMusic();
+}
+
+void MatchAudio::resetReports() {
   alive.clear();
-  lastBase = outpost = -1;
+  lastBase = outpost = lastEconomy = previousTime = -1;
 }
 
 bool MatchAudio::inBattle() const {
@@ -291,8 +323,8 @@ void MatchAudio::stageChanged() {
         next == GameStage::NOT_STARTED || next == GameStage::PREPARATION) {
       clearSpeech();
       deadlines.clear();
-      alive.clear();
-      lastBase = outpost = verdict = -1;
+      resetReports();
+      verdict = -1;
     }
   }
   paused = nextPaused;
@@ -303,7 +335,10 @@ void MatchAudio::stageChanged() {
   // A split settlement packet can deliver the verdict a frame later. Hold
   // the current bed until then instead of briefly restarting the menu music.
   const bool awaitingResult = next == GameStage::SETTLEMENT && verdict < 0 &&
-      !files.contains("settlement") && !files.contains("20game_finish") && music.isPlaying();
+      !files.contains("settlement") && !files.contains(side() + "settlement") &&
+      (game.uses2027Protocol() || (!files.contains("20game_finish") &&
+                                  !files.contains(side() + "20game_finish"))) &&
+      music.isPlaying();
   if ((entered || pauseChanged || result) && !awaitingResult)
     updateMusic();
   if (!game.uses2027Protocol())
@@ -316,13 +351,15 @@ void MatchAudio::stageChanged() {
       say("cheer", Result, 0);
   } else if (pauseChanged && next == GameStage::BATTLE) {
     clearSpeech();
-    say(paused ? "hold" : "online", Warning, 0);
+    if (!say(paused ? "timer-stop" : "timer-go", Warning, 0))
+      say(paused ? "hold" : "online", Warning, 0);
   } else if (entered && next == GameStage::PREPARATION) {
     say("standby");
   } else if (entered && next == GameStage::SELF_CHECK) {
     say("signal");
   } else if (entered && next == GameStage::COUNTDOWN) {
-    say("ready", Tactical);
+    if (!say("goodluck", Tactical))
+      say("ready", Tactical);
   } else if (entered && next == GameStage::BATTLE) {
     say("online", Tactical);
   }
@@ -353,6 +390,7 @@ void MatchAudio::health(int id, int hp) {
 }
 
 void MatchAudio::bindEvents() {
+  bindFieldReports();
   connect(&game, &GameData::myRobotUpdated, this, &MatchAudio::setPerspective);
   connect(&game, &GameData::robotDataUpdated, this, [this, previous = -1, last = -1](int id) mutable {
     if (id != game.currentRobotId())
@@ -370,6 +408,15 @@ void MatchAudio::bindEvents() {
   connect(&game, &GameData::gameTimeUpdated, this, [this](quint16 seconds) {
     if (game.getCurrentStage() != GameStage::BATTLE || seconds == 0)
       return;
+    const int before = previousTime;
+    previousTime = seconds;
+    if (inBattle() && !paused && stage == GameStage::BATTLE && before > seconds &&
+        before - seconds <= 3 && round == game.currentRound()) {
+      if (before > 60 && seconds <= 60)
+        say("minute", Tactical, 30000);
+      else if (before > 120 && seconds <= 120)
+        say("two-minutes", Notice, 30000);
+    }
     // Ignore minor corrections near the boundary and keep the cue through 00:00.
     const bool late = seconds <= (finalMinute ? 63 : 60);
     if (late == finalMinute)
@@ -391,8 +438,12 @@ void MatchAudio::bindEvents() {
       return;
     if ((r.victimId < 100) == red())
       death(r.victimId);
-    else if (r.killerId == seat)
-      say("objective", Tactical, 2000);
+    else if (r.killerId == seat) {
+      const auto key = r.killStreak >= 3 ? "main-target" :
+                       r.killStreak == 2 ? "streak" : r.isFirstBlood ? "first-kill" : "knockout";
+      if (!say(key, Tactical, 1600))
+        say("objective", Tactical, 2000);
+    }
   });
   connect(&game, &GameData::baseUnderAttackEvent, this, [this](bool isRed) {
     if (isRed == red()) baseAttack();
@@ -413,7 +464,7 @@ void MatchAudio::bindEvents() {
       outpost = 0;
       say("outpost-lost", Warning, 5000);
     } else {
-      say("objective", Tactical);
+      say("main-target", Tactical, 4000);
     }
   });
   connect(&game, &GameData::outpostHealthUpdated, this, [this](TeamColor team) {
@@ -424,36 +475,56 @@ void MatchAudio::bindEvents() {
       say("outpost-lost", Warning, 5000);
     else if (outpost == 0 && hp > 0)
       say("rebuild", Tactical, 5000);
+    else if (hp > 0 && hp < outpost)
+      say("outpost-attack", Warning, 6500);
     outpost = hp;
   });
   connect(&game, &GameData::territoryControlChanged, this, [this](bool friendly) {
     if (inBattle()) say(friendly ? "station-taken" : "station-lost", Tactical, 3000);
   });
   connect(&game, &GameData::dartImpact, this, [this](bool redAttacker) {
-    if (inBattle()) say(redAttacker == red() ? "objective" : "warning", Warning);
+    if (inBattle())
+      say(redAttacker == red() ? "strike" : "alert", Warning, 2500);
   });
   connect(&game, &GameData::assemblyOutcome, this, [this](int code) {
-    if (inBattle()) say(code == 0 ? "assembly" : "cancel", Tactical);
+    if (!inBattle() || code < 0 || code > 8)
+      return;
+    static const char *const outcome[] = {
+        "assembly", "abandoned", "mission-fail", "danger", "lost-vital",
+        "mission-fail", "cancel", "power-low", "cancel"};
+    say(outcome[code], Tactical, 2500);
   });
   connect(&game, &GameData::heavyUpgradeConfirmed, this, [this] {
     if (inBattle()) {
-      say("upgrade", Tactical, 5000);
+      // The permission and installation can arrive in a single snapshot.
+      // Never read out an obsolete unlock after installation is confirmed.
+      const auto permission = files.value(side() + "available", files.value("available"));
+      if (!permission.isEmpty()) {
+        pending.removeIf([&](const Clip &clip) { return clip.path == permission; });
+        if (current.path == permission) {
+          current = {};
+          speech.stop();
+          advance();
+        }
+      }
+      if (!say("upgrade-complete", Tactical, 5000))
+        say("upgrade", Tactical, 5000);
       say("hero", Tactical, 5000);
     }
   });
   connect(&game, &GameData::buffGained, this, [this](int type, int level) {
-    if (!inBattle() || deadlines.value("buff") > clock.elapsed())
+    if (!inBattle())
       return;
-    deadlines["buff"] = clock.elapsed() + 4000;
-    if (level < 0)
-      say("warning", Warning);
-    else if (type == 1 || type == 2)
-      say(type == 1 ? "buff-attack" : "buff-armor");
-    else
-      say(type == 5 ? "repaired" : "upgraded");
+    if (level < 0) {
+      say("danger", Warning, 4500);
+      return;
+    }
+    static const char *const buffs[] = {
+        "upgraded", "buff-attack", "buff-armor", "cooling", "power-up", "repairing"};
+    say(type >= 1 && type <= 5 ? buffs[type] : "upgraded", Notice, 6000);
   });
   connect(&game, &GameData::runeActived, this, [this] {
-    if (inBattle()) say("tech", Tactical, 6000);
+    if (inBattle()) say("rune-active", Tactical, 6000);
   });
   connect(&game, &GameData::airSupportStarted, this, [this](bool isRed) {
     if (inBattle()) say(isRed == red() ? "air-own" : "air-enemy", Warning, 5000);
@@ -465,12 +536,52 @@ void MatchAudio::bindEvents() {
     if (!inBattle())
       return;
     switch (id) {
-    case 3: say("objective", Notice, 3500); break;
+    case 3: case 4: say("rune-active", Tactical, 6000); break;
+    case 10: say("incoming-dart", Critical, 4500); break;
     case 11: baseAttack(); break;
-    case 12: case 13: say("objective", Tactical, 2500); break;
-    case 14: say("warning", Warning); break;
+    case 12: say("building-off", Tactical, 5000); break;
+    case 13: say("power-down", Tactical, 5000); break;
+    case 14: say("danger", Warning, 4000); break;
     default: break;
     }
+  });
+}
+
+void MatchAudio::bindFieldReports() {
+  connect(&game, &GameData::heavyPermissionGranted, this, [this] {
+    if (inBattle())
+      say("available", Tactical, 10000);
+  });
+  connect(&game, &GameData::mapMarkerReceived, this, [this] {
+    if (inBattle())
+      say("beacon", Notice, 4000);
+  });
+  connect(&game, &GameData::techLevelIncreased, this, [this] {
+    if (inBattle() && deadlines.value("available") <= clock.elapsed())
+      say("tech", Notice, 5000);
+  });
+  connect(&game, &GameData::currentTeamEconomyChanged, this, [this] {
+    const int funds = game.currentTeamEconomy();
+    if (inBattle() && lastEconomy > 0 && funds == 0)
+      say("cash-low", Notice, 12000);
+    lastEconomy = funds;
+  });
+  connect(&game, &GameData::allyBaseArmorOpenedTriggered, this, [this] {
+    if (inBattle()) say("defenses-offline", Critical, 8000);
+  });
+  connect(&game, &GameData::allyFortressOccupationAlertTriggered, this, [this] {
+    if (inBattle()) say("fortress", Warning, 5000);
+  });
+  connect(&game, &GameData::runeVoicePromptRequested, this, [this](int type, int chances) {
+    if (inBattle() && chances > 0) {
+      const auto key = QStringLiteral("rune-%1-%2")
+                           .arg(type == 1 ? "large" : "small").arg(chances);
+      if (!say(key, Notice, 5000))
+        say("rune-ready", Notice, 5000);
+    }
+  });
+  connect(&game, &GameData::airSupportTargetingStateChanged, this, [this](bool targeted) {
+    if (targeted && inBattle()) say("alert", Warning, 4000);
   });
 }
 

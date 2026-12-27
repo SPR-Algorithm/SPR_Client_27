@@ -144,6 +144,12 @@ void GameData::resetDashboardRound() {
   resetDashboardSeat(true);
   m_territoryStatus.clear();
   m_dashboardReadings.clear();
+  // 战报按局汇总，不能把上一局的击毁、连杀或伤害带进下一局。
+  m_killRecords.clear();
+  m_killStreaks.clear();
+  m_lastKillTimes.clear();
+  m_totalKills = 0;
+  m_damageHistory.clear();
   m_dashboardUnitsAt = 0;
   m_dashboardMaxHeat.clear();
   m_dashboardBuffTimes.clear();
@@ -300,6 +306,7 @@ void GameData::receiveMapClick(const robomaster::MapClickInfo &data) {
   } else {
     return;
   }
+  emit mapMarkerReceived();
   addSystemMessage(QStringLiteral("地图标记 · %1  %2").arg(label, destination));
 }
 
@@ -368,6 +375,8 @@ void GameData::grantDashboardHeavyPermission(int robotId) {
   if (heavy.permission == 1)
     return;
   heavy.permission = 1;
+  if ((robotId < 100) == (m_currentRobotId < 100))
+    emit heavyPermissionGranted();
   if (robotId == m_currentRobotId)
     emit myRobotUpdated();
   emitDataChanged();
@@ -509,6 +518,14 @@ QVariantMap GameData::dashboardData() const {
     }
   }
 
+  QMap<int, int> kills, deaths;
+  if (settled) {
+    for (const auto &event : m_killRecords) {
+      ++deaths[event.victimId];
+      if (event.killerId && (event.killerId < 100) != (event.victimId < 100))
+        ++kills[event.killerId];
+    }
+  }
   QVariantList boards[2];
   for (const auto &robot : m_robots) {
     const int id = robot.robotId;
@@ -518,6 +535,10 @@ QVariantMap GameData::dashboardData() const {
     const bool currentHeat = ownSeat && m_dashboardHeatAt > 0 &&
         now - m_dashboardHeatAt <= dashboardPacketTimeoutMs;
     QVariantMap card{{"number", slot}, {"id", id}, {"name", robotName(slot)}, {"selected", ownSeat}};
+    if (settled) {
+      card.insert("kills", kills.value(id));
+      card.insert("deaths", deaths.value(id));
+    }
     if (red == redPerspective)
       card.insert("aimState", m_aimReadings.value(id).state);
     if (slot == 1 && red == redPerspective)
